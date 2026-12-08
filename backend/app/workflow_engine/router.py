@@ -176,6 +176,31 @@ async def start_assessment_run(
                 detail="当前试验项目尚未发布锁定的入排标准版本",
             )
 
+    in_progress_count = int(
+        (
+            await db.execute(
+                select(func.count(CaseDocument.id)).where(
+                    CaseDocument.case_id == case.id,
+                    CaseDocument.parse_status.in_(
+                        [
+                            DocumentParseStatus.UPLOADING.value,
+                            DocumentParseStatus.VERIFYING.value,
+                            DocumentParseStatus.PARSING.value,
+                        ]
+                    ),
+                )
+            )
+        ).scalar_one()
+    )
+    if in_progress_count > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"当前案例尚有 {in_progress_count} 份临床材料正在上传或解析中，"
+                "请等待全部解析完成后再发起入排审核"
+            ),
+        )
+
     parsed_docs = list(
         (
             await db.execute(

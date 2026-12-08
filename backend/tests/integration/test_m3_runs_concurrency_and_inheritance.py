@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from app.auth.models import Organization, User
 from app.auth.security import hash_password
+from app.cases.models import CaseDocument, DocumentParseStatus, ScreeningCase
 from app.core.database import AsyncSessionLocal, engine
 from app.main import app
 from app.workflow_engine.models import AssessmentRun
@@ -300,3 +301,32 @@ async def test_m3_run_v1_overrides_run_v2_smart_inheritance_and_finalization() -
         )
         assert amend.status_code == 200, amend.text
         assert amend.json()["workflow_status"] == "amended"
+
+        # 7. Supplemental doc still parsing -> triggering a new run must be blocked with 409
+        async with AsyncSessionLocal() as db:
+            case_obj = await db.get(ScreeningCase, uuid.UUID(case_id))
+            assert case_obj is not None
+            db.add(
+                CaseDocument(
+                    org_id=case_obj.org_id,
+                    study_id=case_obj.study_id,
+                    site_id=case_obj.site_id,
+                    case_id=case_obj.id,
+                    original_filename="supplemental_lab_parsing.pdf",
+                    mime_type="application/pdf",
+                    detected_extension=".pdf",
+                    file_size_bytes=1234,
+                    sha256_hash=uuid.uuid4().hex,
+                    quarantine_key=f"quarantine/{case_obj.org_id}/{case_obj.id}/supp.pdf",
+                    parse_status=DocumentParseStatus.PARSING.value,
+                )
+            )
+            await db.commit()
+
+        blocked_run = await client.post(
+            f"/api/v1/cases/{case_id}/runs?sync=false",
+            headers={"Authorization": f"Bearer {tokens['cra']}"},
+            json={},
+        )
+        assert blocked_run.status_code == 409
+        assert "解析中" in blocked_run.json()["detail"]

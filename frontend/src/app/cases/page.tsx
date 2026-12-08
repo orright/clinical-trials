@@ -8,6 +8,10 @@ import {
   DeleteCaseConfirmModal,
 } from "@/components/cases/case-queue-drawers";
 import { CaseQueueTable, type QueueRowItem } from "@/components/cases/case-queue-table";
+import {
+  useQueueParseSync,
+  type CaseParseProgress,
+} from "@/components/cases/use-queue-parse-sync";
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
 import { UploadIcon } from "@/components/ui/icons";
@@ -16,7 +20,6 @@ import {
   createScreeningCaseApi,
   fetchStudyCasesApi,
   purgeScreeningCaseApi,
-  subscribeCaseEvents,
   uploadCaseDocumentApi,
   type ApiCaseSummary,
 } from "@/lib/api-cases";
@@ -27,7 +30,11 @@ import {
   type ApiStudy,
 } from "@/lib/api-client";
 
-function mapApiCaseToRow(item: ApiCaseSummary, versionLabel: string): QueueRowItem {
+function mapApiCaseToRow(
+  item: ApiCaseSummary,
+  versionLabel: string,
+  parseProgress?: CaseParseProgress,
+): QueueRowItem {
   const wfMap: Record<ApiCaseSummary["workflow_status"], CaseWorkflowState> = {
     open: item.document_count > 0 ? "in_review" : "need_more_info",
     need_more_info: "need_more_info",
@@ -65,6 +72,7 @@ function mapApiCaseToRow(item: ApiCaseSummary, versionLabel: string): QueueRowIt
     updatedAt: item.updated_at.slice(0, 16).replace("T", " "),
     identityAlertLevel: item.identity_alert_level,
     parsingDocuments: item.parsing_documents,
+    parseProgress,
   };
 }
 
@@ -141,9 +149,26 @@ export default function CasesDashboardPage() {
     return () => window.removeEventListener("cra-auth-changed", onAuth);
   }, [loadLiveCases]);
 
+  const refreshCasesSilent = useCallback(async () => {
+    if (!activeStudyId || !getAuthSession()) return;
+    try {
+      setApiCases(await fetchStudyCasesApi(activeStudyId));
+    } catch {
+      // Keep current list on transient background refresh error
+    }
+  }, [activeStudyId]);
+
+  const parsingCaseIds = apiCases.filter((c) => c.parsing_documents > 0).map((c) => c.id);
+  const progressByCase = useQueueParseSync({
+    parsingCaseIds,
+    onRefreshSilent: refreshCasesSilent,
+  });
+
   const activeStudy = studies.find((s) => s.id === activeStudyId) ?? null;
   const versionLabel = activeStudy?.active_version_label ?? "未发布标准";
-  const allRows: QueueRowItem[] = apiCases.map((c) => mapApiCaseToRow(c, versionLabel));
+  const allRows: QueueRowItem[] = apiCases.map((c) =>
+    mapApiCaseToRow(c, versionLabel, progressByCase[c.id]),
+  );
 
   const visibleCases = allRows.filter((item) => {
     if (siteFilter !== "all" && item.siteId && item.siteId !== siteFilter) return false;
@@ -190,31 +215,27 @@ export default function CasesDashboardPage() {
         icf_date: icfDate || null,
       });
 
-      let stopSse: (() => void) | null = null;
-      if (selectedFiles.length > 0) {
-        stopSse = subscribeCaseEvents(created.id, (ev) => {
-          if (ev.event === "document_progress") {
-            setUploadProgress(`正在解析并脱敏（${Number(ev.data.progress ?? 0)}%）…`);
-          } else if (ev.event === "document_parsed") {
-            setUploadProgress("解析、废页过滤与 PII 脱敏完成");
-            void loadLiveCases(activeStudy.id);
-          }
-        });
-        for (let i = 0; i < selectedFiles.length; i += 1) {
+      const uploadedCount = selectedFiles.length;
+      if (uploadedCount > 0) {
+        for (let i = 0; i < uploadedCount; i += 1) {
           const file = selectedFiles[i];
-          setUploadProgress(`正在校验并上传第 ${i + 1}/${selectedFiles.length} 份：${file.name}…`);
+          setUploadProgress(`正在校验并上传第 ${i + 1}/${uploadedCount} 份：${file.name}…`);
           await uploadCaseDocumentApi(created.id, file);
         }
       }
-      await loadLiveCases(activeStudy.id);
+
+      // Immediately close right drawer once files enter background parsing
+      setUploadOpen(false);
       setSelectedFiles([]);
       setNewScreeningId("");
-      setUploadFeedback(
-        selectedFiles.length > 0
-          ? `已创建 ${trimmed} 并提交 ${selectedFiles.length} 份资料进入解析脱敏流水线`
-          : `已创建 ${trimmed} 并写入后端数据库与审计日志`,
+      setUploadFeedback(null);
+      setUploadError(null);
+      setQueueNotice(
+        uploadedCount > 0
+          ? `已创建 ${trimmed} 并上传 ${uploadedCount} 份材料，条目中正实时显示解析进度`
+          : `已创建 ${trimmed} 并加入受试者队列`,
       );
-      if (stopSse) setTimeout(stopSse, 8000);
+      await refreshCasesSilent();
     } catch (err) {
       setUploadError(err instanceof ApiError ? err.message : "建档或上传失败，请稍后重试");
     } finally {

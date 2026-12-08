@@ -29,6 +29,11 @@ export interface QueueRowItem {
   updatedAt: string;
   identityAlertLevel?: "none" | "discrepancy" | "cross_patient_mismatch";
   parsingDocuments?: number;
+  parseProgress?: {
+    progress: number;
+    page?: number;
+    totalPages?: number;
+  };
 }
 
 interface CaseQueueTableProps {
@@ -124,14 +129,40 @@ export function CaseQueueTable({
                     {st.label}
                   </td>
 
-                  {/* Material Parsing Progress Pie */}
+                  {/* Material Parsing Progress Pie / Live Bar */}
                   <td className="whitespace-nowrap px-3.5 py-3">
-                    <div className="flex items-center gap-2 text-[12.5px] text-[var(--ink-primary)]">
-                      <ProgressDot done={item.validPages} total={item.totalPages} />
-                      <span className="font-mono-num">
-                        {item.validPages} / {item.totalPages}
-                      </span>
-                    </div>
+                    {(item.parsingDocuments ?? 0) > 0 ? (
+                      <div
+                        className="w-[144px]"
+                        title={`正在解析 ${item.parsingDocuments} 份材料，完成后自动刷新`}
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-medium text-[var(--brand)]">
+                          <span>
+                            {item.parseProgress?.totalPages
+                              ? `解析中 ${item.parseProgress.page ?? 0}/${item.parseProgress.totalPages}p`
+                              : `解析中 (${item.parsingDocuments} 份)`}
+                          </span>
+                          <span className="font-mono-num">
+                            {Math.max(8, Math.min(99, item.parseProgress?.progress ?? 12))}%
+                          </span>
+                        </div>
+                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
+                          <div
+                            className="h-full animate-pulse rounded-full bg-[var(--brand)] transition-all duration-300"
+                            style={{
+                              width: `${Math.max(8, Math.min(99, item.parseProgress?.progress ?? 12))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 text-[12.5px] text-[var(--ink-primary)]">
+                        <ProgressDot done={item.validPages} total={item.totalPages} />
+                        <span className="font-mono-num">
+                          {item.validPages} / {item.totalPages}
+                        </span>
+                      </div>
+                    )}
                   </td>
 
                   {/* Query / Discrepancy Badge */}

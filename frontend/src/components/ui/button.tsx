@@ -10,9 +10,9 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-[var(--brand)] border-[var(--brand)] text-white hover:bg-[var(--brand-hover)]",
+    "bg-[var(--brand)] border-[var(--brand)] text-white hover:bg-[var(--brand-hover)] disabled:bg-slate-200 disabled:border-slate-300 disabled:text-slate-500 disabled:opacity-100",
   secondary:
-    "bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--ink-primary)] hover:bg-[var(--bg-toolbar)]",
+    "bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--ink-primary)] hover:bg-[var(--bg-toolbar)] disabled:bg-slate-100 disabled:text-slate-400",
   ghost:
     "bg-transparent border-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-toolbar)] hover:text-[var(--ink-primary)]",
   danger:

@@ -26,6 +26,9 @@ interface CriteriaPanelProps {
   section: "all" | "inclusion" | "exclusion";
   activeRun: ApiAssessmentRunDetail | null;
   runningAi: boolean;
+  runDisabled: boolean;
+  runDisabledReason?: string;
+  hasPendingDocs: boolean;
   onStartRun: () => void;
   onJumpEvidence: (docId: string, page: number) => void;
   onSaveOverride: (
@@ -39,6 +42,9 @@ export function CriteriaPanel({
   section,
   activeRun,
   runningAi,
+  runDisabled,
+  runDisabledReason,
+  hasPendingDocs,
   onStartRun,
   onJumpEvidence,
   onSaveOverride,
@@ -84,9 +90,23 @@ export function CriteriaPanel({
           <p className="mt-1 text-[12px] text-[var(--ink-muted)]">
             点击发起审核将按已发布锁定标准运行原生两阶段引擎
           </p>
-          <Button variant="primary" size="sm" className="mt-3" disabled={runningAi} onClick={onStartRun}>
-            立即发起 Run v1 入排审核
+          <Button
+            variant="primary"
+            size="sm"
+            className="mt-3"
+            disabled={runDisabled}
+            title={runDisabledReason}
+            onClick={onStartRun}
+          >
+            {runningAi
+              ? "正在执行审核…"
+              : hasPendingDocs
+                ? "材料解析中，暂不可发起审核"
+                : "立即发起 Run v1 入排审核"}
           </Button>
+          {runDisabledReason && !runningAi && (
+            <p className="mt-2 text-[11.5px] text-[var(--warn-ink)]">{runDisabledReason}</p>
+          )}
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -262,6 +282,9 @@ interface SubjectInfoPanelProps {
   caseDetail: ApiCaseDetail;
   activeRun: ApiAssessmentRunDetail | null;
   runningAi: boolean;
+  runDisabled: boolean;
+  runDisabledReason?: string;
+  hasPendingDocs: boolean;
   uploading: boolean;
   retryingDocId: string | null;
   onStartRun: () => void;
@@ -273,6 +296,9 @@ export function SubjectInfoPanel({
   caseDetail,
   activeRun,
   runningAi,
+  runDisabled,
+  runDisabledReason,
+  hasPendingDocs,
   uploading,
   retryingDocId,
   onStartRun,
@@ -348,13 +374,28 @@ export function SubjectInfoPanel({
       </dl>
 
       {!activeRun && (
-        <div className="mt-6 flex flex-wrap items-center gap-2.5">
-          <Button variant="primary" size="md" disabled={runningAi} onClick={onStartRun}>
-            {runningAi ? "正在执行审核…" : "立即发起 Run v1 入排审核"}
-          </Button>
-          <Button variant="secondary" size="md" disabled={uploading} onClick={onTriggerUpload}>
-            {uploading ? "正在上传…" : "补充上传临床材料"}
-          </Button>
+        <div className="mt-6 space-y-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="primary"
+              size="md"
+              disabled={runDisabled}
+              title={runDisabledReason}
+              onClick={onStartRun}
+            >
+              {runningAi
+                ? "正在执行审核…"
+                : hasPendingDocs
+                  ? "材料解析中，暂不可发起审核"
+                  : "立即发起 Run v1 入排审核"}
+            </Button>
+            <Button variant="secondary" size="md" disabled={uploading} onClick={onTriggerUpload}>
+              {uploading ? "正在上传…" : "补充上传临床材料"}
+            </Button>
+          </div>
+          {runDisabledReason && !runningAi && (
+            <p className="text-[12px] text-[var(--warn-ink)]">{runDisabledReason}</p>
+          )}
         </div>
       )}
     </div>

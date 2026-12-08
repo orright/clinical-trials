@@ -145,6 +145,17 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
     )
     .map((d) => d.id);
 
+  const hasPendingDocs = uploading || retryingDocId !== null || parsingDocIds.length > 0;
+  const parsedDocCount = caseDetail.documents.filter((d) => d.parse_status === "parsed").length;
+  const runDisabled = runningAi || hasPendingDocs || parsedDocCount === 0;
+  const runDisabledReason = runningAi
+    ? "正在执行入排审核…"
+    : hasPendingDocs
+      ? `尚有 ${Math.max(1, parsingDocIds.length)} 份临床材料正在上传或解析，请等待全部解析完成后再发起审核`
+      : parsedDocCount === 0
+        ? "暂无已完成解析的临床材料，请先上传并等待解析完成"
+        : undefined;
+
   const handleFinishRun = useCallback(
     async (runId: string) => {
       const detail = await fetchAssessmentRunDetailApi(caseDetail.id, runId);
@@ -350,12 +361,20 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
                     定稿锁定
                   </Button>
                 )}
-                <Button variant="primary" size="sm" disabled={runningAi} onClick={() => void handleStartRun()}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={runDisabled}
+                  title={runDisabledReason}
+                  onClick={() => void handleStartRun()}
+                >
                   {runningAi
                     ? "正在执行审核…"
-                    : activeRun
-                      ? `重新审核 (Run v${runs.length + 1})`
-                      : "发起 AI 入排审核"}
+                    : hasPendingDocs
+                      ? "材料解析中…"
+                      : activeRun
+                        ? `重新审核 (Run v${runs.length + 1})`
+                        : "发起 AI 入排审核"}
                 </Button>
               </>
             )}
@@ -494,6 +513,9 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
                     caseDetail={caseDetail}
                     activeRun={activeRun}
                     runningAi={runningAi}
+                    runDisabled={runDisabled}
+                    runDisabledReason={runDisabledReason}
+                    hasPendingDocs={hasPendingDocs}
                     uploading={uploading}
                     retryingDocId={retryingDocId}
                     onStartRun={() => void handleStartRun()}
@@ -507,6 +529,9 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
                     section={selectedNode.section}
                     activeRun={activeRun}
                     runningAi={runningAi}
+                    runDisabled={runDisabled}
+                    runDisabledReason={runDisabledReason}
+                    hasPendingDocs={hasPendingDocs}
                     onStartRun={() => void handleStartRun()}
                     onJumpEvidence={(docId, page) => {
                       setActiveDocId(docId);
