@@ -203,26 +203,35 @@ export default function StudiesManagementPage() {
       fullHeight
       topBar={
         <>
-          <div className="flex items-center gap-2.5 whitespace-nowrap">
-            <h1 className="text-[15px] font-bold text-[var(--ink-primary)]">试验项目管理</h1>
+          <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+            <h1 className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
+              试验项目管理
+            </h1>
             {activeStudy && (
               <>
-                <span className="text-[var(--border-strong)]">/</span>
-                <span className="font-mono-num text-[13px] font-semibold text-[var(--ink-secondary)]">
+                <span className="hidden text-[var(--border-strong)] sm:inline">/</span>
+                <span className="font-mono-num hidden text-[13px] font-semibold text-[var(--ink-secondary)] sm:inline">
                   {activeStudy.code}
                 </span>
               </>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            <Link href="/org">
+          <div className="flex shrink-0 items-center gap-2">
+            <Link href="/org" className="hidden sm:inline-block">
               <Button variant="secondary" size="sm">
                 机构与成员管理
               </Button>
             </Link>
             {isOrgAdmin && (
               <Button variant="primary" size="sm" onClick={() => setCreateOpen((v) => !v)}>
-                {createOpen ? "取消新建" : "+ 新建试验项目"}
+                {createOpen ? (
+                  "取消新建"
+                ) : (
+                  <>
+                    <span className="hidden sm:inline">+ 新建试验项目</span>
+                    <span className="sm:hidden">+ 新建项目</span>
+                  </>
+                )}
               </Button>
             )}
           </div>
@@ -236,7 +245,7 @@ export default function StudiesManagementPage() {
       ) : (
         <div className="grid h-full grid-cols-1 overflow-y-auto lg:grid-cols-[288px_1fr] lg:overflow-hidden">
           {/* Left Study Directory Sidebar */}
-          <aside className="flex flex-col gap-1 overflow-y-auto border-r border-[var(--border)] bg-[var(--bg-surface)] p-3.5">
+          <aside className="flex max-h-[210px] flex-col gap-1 overflow-y-auto border-b border-[var(--border)] bg-[var(--bg-surface)] p-3 lg:max-h-none lg:border-r lg:border-b-0 lg:p-3.5">
             <div className="px-2 pb-1.5 text-[12px] font-semibold text-[var(--ink-muted)]">
               授权试验项目 ({studies.length})
             </div>
@@ -274,7 +283,7 @@ export default function StudiesManagementPage() {
           </aside>
 
           {/* Right Main Study Management Workspace */}
-          <section className="overflow-y-auto bg-[var(--bg-canvas)] p-6">
+          <section className="overflow-y-auto bg-[var(--bg-canvas)] p-3.5 md:p-6">
             <div className="mx-auto max-w-[1040px] space-y-5">
               {(notice || errorMsg) && (
                 <div
@@ -360,7 +369,7 @@ export default function StudiesManagementPage() {
                             type="text"
                             value={editName}
                             onChange={(e) => setEditName(e.target.value)}
-                            className="h-8 min-w-[300px] flex-1 rounded border border-[var(--border-strong)] px-2.5 text-[13.5px]"
+                            className="h-8 min-w-0 w-full flex-1 rounded border border-[var(--border-strong)] px-2.5 text-[13.5px] sm:min-w-[300px]"
                           />
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -409,7 +418,7 @@ export default function StudiesManagementPage() {
                             {activeStudy.name}
                           </h2>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {canManageStudy && (
                             <Button
                               variant="secondary"
@@ -420,7 +429,7 @@ export default function StudiesManagementPage() {
                                 setEditingStudy(true);
                               }}
                             >
-                              编辑项目配置
+                              编辑配置
                             </Button>
                           )}
                           {isOrgAdmin && (
@@ -435,7 +444,7 @@ export default function StudiesManagementPage() {
                           )}
                           <Link href="/cases">
                             <Button variant="primary" size="sm">
-                              进入受试者筛查 →
+                              进入筛查 →
                             </Button>
                           </Link>
                         </div>
@@ -443,7 +452,7 @@ export default function StudiesManagementPage() {
                     )}
 
                     {/* Tabs */}
-                    <div className="mt-4 flex gap-5 border-t border-[var(--border-subtle)] pt-3 text-[13px]">
+                    <div className="mt-4 flex gap-4 overflow-x-auto whitespace-nowrap border-t border-[var(--border-subtle)] pt-3 text-[12.5px] sm:gap-5 sm:text-[13px]">
                       {(
                         [
                           ["criteria", `入排标准版本 (${versions.length})`],

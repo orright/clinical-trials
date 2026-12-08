@@ -69,7 +69,13 @@ export function CaseUploadDrawer({
   };
 
   return (
-    <aside className="flex w-[380px] shrink-0 flex-col gap-4 border-l border-[var(--border)] bg-[var(--bg-surface)] p-5">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/45 backdrop-blur-[1px] lg:static lg:inset-auto lg:z-auto lg:block lg:bg-transparent lg:backdrop-blur-none"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !submitting) onClose();
+      }}
+    >
+      <aside className="flex h-full w-full max-w-[420px] shrink-0 flex-col gap-4 border-l border-[var(--border)] bg-[var(--bg-surface)] p-4 shadow-xl lg:w-[380px] lg:p-5 lg:shadow-none">
       <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
         <div>
           <h2 className="text-[14px] font-bold text-[var(--ink-primary)]">
@@ -227,7 +233,8 @@ export function CaseUploadDrawer({
               : "创建并加入队列"}
         </Button>
       </div>
-    </aside>
+      </aside>
+    </div>
   );
 }
 

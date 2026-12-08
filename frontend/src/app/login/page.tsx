@@ -52,9 +52,9 @@ function LoginPageInner() {
   };
 
   return (
-    <div className="grid min-h-screen w-full grid-cols-1 bg-[var(--bg-surface)] text-[var(--ink-primary)] lg:grid-cols-[52%_48%]">
+    <div className="grid min-h-[100dvh] w-full grid-cols-1 bg-[var(--bg-surface)] text-[var(--ink-primary)] lg:grid-cols-[52%_48%]">
       {/* Left Half: Airy Life-Sciences Pastel Hero Cover (TrialOS-inspired) */}
-      <section className="relative hidden min-h-screen overflow-hidden lg:flex lg:flex-col lg:justify-center">
+      <section className="relative hidden min-h-[100dvh] overflow-hidden lg:flex lg:flex-col lg:justify-center">
         <LoginCoverSvg className="pointer-events-none absolute inset-0 h-full w-full select-none" />
 
         <div className="relative z-10 max-w-[600px] px-14 pb-16 xl:px-20">
@@ -85,7 +85,7 @@ function LoginPageInner() {
       </section>
 
       {/* Right Half: Pure White Minimal Split Auth Column */}
-      <section className="relative flex min-h-screen flex-col justify-between bg-[var(--bg-surface)] px-8 py-7 sm:px-14">
+      <section className="safe-pb relative flex min-h-[100dvh] flex-col justify-between bg-[var(--bg-surface)] px-5 py-6 sm:px-14 sm:py-7">
         {/* Top-Right Language Switcher */}
         <div className="flex items-center justify-between lg:justify-end">
           <div className="flex items-center gap-2 lg:hidden">

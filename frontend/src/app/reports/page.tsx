@@ -152,8 +152,10 @@ function ReportsCenterInner() {
       fullHeight
       topBar={
         <>
-          <div className="flex items-center gap-2.5 whitespace-nowrap">
-            <h1 className="text-[15px] font-bold text-[var(--ink-primary)]">入组审核评估报告</h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h1 className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
+              评估报告
+            </h1>
             {studies.length > 0 && (
               <select
                 value={selectedStudyId}
@@ -162,7 +164,7 @@ function ReportsCenterInner() {
                   setSelectedStudyId(sid);
                   void loadArchiveForStudy(sid);
                 }}
-                className="h-7 cursor-pointer rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-[12px] font-medium text-[var(--ink-primary)]"
+                className="h-7 max-w-[165px] cursor-pointer truncate rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-[12px] font-medium text-[var(--ink-primary)] sm:max-w-[260px]"
               >
                 {studies.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -186,14 +188,21 @@ function ReportsCenterInner() {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Button
               variant="secondary"
               size="sm"
               disabled={!report || exporting !== null}
               onClick={() => void handleExport("markdown")}
             >
-              {exporting === "markdown" ? "导出中…" : "下载 Markdown"}
+              {exporting === "markdown" ? (
+                "导出中…"
+              ) : (
+                <>
+                  <span className="hidden md:inline">下载 Markdown</span>
+                  <span className="md:hidden">MD</span>
+                </>
+              )}
             </Button>
             <Button
               variant="secondary"
@@ -201,7 +210,14 @@ function ReportsCenterInner() {
               disabled={!report || exporting !== null}
               onClick={() => void handleExport("json")}
             >
-              {exporting === "json" ? "导出中…" : "下载 JSON"}
+              {exporting === "json" ? (
+                "导出中…"
+              ) : (
+                <>
+                  <span className="hidden md:inline">下载 JSON</span>
+                  <span className="md:hidden">JSON</span>
+                </>
+              )}
             </Button>
             <Button
               variant="primary"
@@ -210,7 +226,14 @@ function ReportsCenterInner() {
               onClick={() => void handleExport("pdf")}
             >
               <DownloadIcon />
-              {exporting === "pdf" ? "渲染 PDF…" : "下载正式 PDF"}
+              {exporting === "pdf" ? (
+                "渲染中…"
+              ) : (
+                <>
+                  <span className="hidden sm:inline">下载正式 PDF</span>
+                  <span className="sm:hidden">PDF</span>
+                </>
+              )}
             </Button>
           </div>
         </>
@@ -231,7 +254,7 @@ function ReportsCenterInner() {
         </div>
       ) : (
         <div className="grid h-full grid-cols-1 overflow-y-auto lg:grid-cols-[276px_1fr] lg:overflow-hidden">
-          <aside className="flex flex-col gap-1 overflow-y-auto border-r border-[var(--border)] bg-[var(--bg-surface)] p-3.5">
+          <aside className="flex max-h-[200px] flex-col gap-1 overflow-y-auto border-b border-[var(--border)] bg-[var(--bg-surface)] p-3 lg:max-h-none lg:border-r lg:border-b-0 lg:p-3.5">
             <div className="px-2 pb-1.5 text-[12px] font-semibold text-[var(--ink-muted)]">
               授权受试者评估报告 ({archives.length})
             </div>
@@ -279,7 +302,7 @@ function ReportsCenterInner() {
             )}
           </aside>
 
-          <section className="overflow-y-auto bg-[var(--bg-reader)] p-6 pb-10">
+          <section className="overflow-y-auto bg-[var(--bg-reader)] p-3.5 pb-8 md:p-6 md:pb-10">
             {(notice || errorMsg) && (
               <div
                 className={`mx-auto mb-4 flex max-w-[840px] items-center justify-between rounded-[var(--radius-md)] px-4 py-2 text-[12px] font-semibold ${

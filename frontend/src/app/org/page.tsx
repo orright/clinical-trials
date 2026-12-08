@@ -183,26 +183,29 @@ export default function OrgManagementPage() {
       fullHeight
       topBar={
         <>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-[15px] font-bold text-[var(--ink-primary)]">机构与成员管理</h1>
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
+              机构与成员管理
+            </h1>
             {org && (
               <>
-                <span className="text-[var(--border-strong)]">/</span>
-                <span className="font-mono-num text-[13px] font-semibold text-[var(--ink-secondary)]">
+                <span className="hidden text-[var(--border-strong)] sm:inline">/</span>
+                <span className="font-mono-num hidden truncate text-[13px] font-semibold text-[var(--ink-secondary)] sm:inline">
                   {org.code} · {org.name}
                 </span>
               </>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            <Link href="/studies">
+          <div className="flex shrink-0 items-center gap-2">
+            <Link href="/studies" className="hidden sm:inline-block">
               <Button variant="secondary" size="sm">
                 前往项目管理 →
               </Button>
             </Link>
             {org?.can_manage_org && (
               <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-                + 新增机构成员
+                <span className="hidden sm:inline">+ 新增机构成员</span>
+                <span className="sm:hidden">+ 新增成员</span>
               </Button>
             )}
           </div>
@@ -214,7 +217,7 @@ export default function OrgManagementPage() {
           正在加载机构数据…
         </div>
       ) : (
-        <div className="h-full overflow-y-auto bg-[var(--bg-canvas)] p-6">
+        <div className="h-full overflow-y-auto bg-[var(--bg-canvas)] p-3.5 md:p-6">
           <div className="mx-auto max-w-[1120px] space-y-5">
             {(notice || errorMsg) && (
               <div
@@ -247,12 +250,12 @@ export default function OrgManagementPage() {
                       当前所属机构（Org 级租户硬隔离）
                     </div>
                     {editingOrgName ? (
-                      <div className="mt-1.5 flex items-center gap-2">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         <input
                           type="text"
                           value={orgNameDraft}
                           onChange={(e) => setOrgNameDraft(e.target.value)}
-                          className="h-8 w-[320px] rounded border border-[var(--border-strong)] px-2.5 text-[14px]"
+                          className="h-8 w-full rounded border border-[var(--border-strong)] px-2.5 text-[14px] sm:w-[320px]"
                         />
                         <Button
                           variant="primary"
@@ -410,13 +413,13 @@ export default function OrgManagementPage() {
                   <span className="font-semibold text-[var(--warn-ink)]">
                     重置密码：{resetTarget.full_name}（{resetTarget.email}）
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="password"
                       value={resetPassword}
                       onChange={(e) => setResetPassword(e.target.value)}
                       placeholder="输入新密码（≥ 8 位）"
-                      className="h-8 w-[200px] rounded border border-[var(--border-strong)] bg-white px-2.5 text-[12px]"
+                      className="h-8 w-full rounded border border-[var(--border-strong)] bg-white px-2.5 text-[12px] sm:w-[200px]"
                     />
                     <Button
                       variant="primary"

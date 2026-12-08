@@ -25,7 +25,8 @@ function CriteriaSectionTable({
   return (
     <section className="mt-5">
       <h3 className="text-[14px] font-bold text-[var(--ink-primary)]">{title}</h3>
-      <table className="mt-2 w-full border-collapse text-left text-[12px]">
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full min-w-[560px] border-collapse text-left text-[12px]">
         <thead>
           <tr className="border-b border-[var(--border)] bg-[var(--bg-toolbar)] text-[var(--ink-muted)]">
             <th className="w-20 whitespace-nowrap px-2.5 py-2 font-semibold">编号</th>
@@ -66,7 +67,8 @@ function CriteriaSectionTable({
             </tr>
           ))}
         </tbody>
-      </table>
+        </table>
+      </div>
     </section>
   );
 }
@@ -76,7 +78,7 @@ export function ReportA4Preview({ report }: { report: ApiReportPayload }) {
   const validPages = report.documents.reduce((s, d) => s + d.valid_page_count, 0);
 
   return (
-    <article className="mx-auto max-w-[840px] rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-7 shadow-[var(--shadow-sheet)]">
+    <article className="mx-auto max-w-[840px] rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-sheet)] sm:p-7">
       <header className="border-b-2 border-[var(--ink-primary)] pb-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -91,7 +93,7 @@ export function ReportA4Preview({ report }: { report: ApiReportPayload }) {
               {report.site_name}
             </p>
           </div>
-          <div className="text-right">
+          <div className="text-left sm:text-right">
             <div className="font-mono-num text-[18px] font-bold text-[var(--ink-primary)]">
               {report.screening_id}
             </div>

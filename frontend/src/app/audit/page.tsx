@@ -81,25 +81,29 @@ export default function AuditPage() {
       fullHeight
       topBar={
         <>
-          <div className="flex items-center gap-2.5 whitespace-nowrap">
-            <h1 className="text-[15px] font-bold text-[var(--ink-primary)]">只追加审计日志与隐私合规</h1>
-            <span className="rounded-[var(--radius-sm)] bg-[var(--pass-bg)] px-2 py-0.5 text-[12px] font-semibold text-[var(--pass-ink)]">
+          <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+            <h1 className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
+              <span className="hidden sm:inline">只追加审计日志与隐私合规</span>
+              <span className="sm:hidden">审计日志</span>
+            </h1>
+            <span className="hidden rounded-[var(--radius-sm)] bg-[var(--pass-bg)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--pass-ink)] sm:inline">
               只追加不可篡改
             </span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2">
             <span className="hidden text-[12px] text-[var(--ink-secondary)] lg:inline">
               文档解析与推理均经零留存合规通道
             </span>
             <Button variant="secondary" size="sm" onClick={() => void handleExportCsv()}>
               <DownloadIcon />
-              导出审计 CSV
+              <span className="hidden sm:inline">导出审计 CSV</span>
+              <span className="sm:hidden">导出 CSV</span>
             </Button>
           </div>
         </>
       }
     >
-      <div className="flex h-full flex-col gap-4 overflow-y-auto p-5">
+      <div className="flex h-full flex-col gap-4 overflow-y-auto p-3.5 md:p-5">
         {errorMsg && (
           <div className="rounded-[var(--radius-md)] bg-[var(--fail-bg)] px-4 py-2 text-[12px] font-semibold text-[var(--fail-ink)]">
             {errorMsg}
@@ -135,19 +139,19 @@ export default function AuditPage() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
             <input
               type="search"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               placeholder="按筛选号、操作人或事件检索"
-              className="h-8 w-80 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--ink-primary)]"
+              className="h-8 w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--ink-primary)] sm:w-80"
             />
             <select
               aria-label="按角色筛选审计日志"
               value={roleFilter}
               onChange={(e) => setRoleFilter(e.target.value)}
-              className="h-8 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--ink-primary)]"
+              className="h-8 w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--ink-primary)] sm:w-auto"
             >
               <option value="all">全部角色</option>
               <option value="CRA">CRA</option>

@@ -114,13 +114,14 @@ export function AppShell({ topBar, children, fullHeight = false }: AppShellProps
 
   return (
     <div
-      className={`grid grid-cols-[64px_1fr] bg-[var(--bg-canvas)] text-[var(--ink-primary)] ${
-        fullHeight ? "h-screen overflow-hidden" : "min-h-screen"
+      className={`flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)] md:grid md:grid-cols-[64px_1fr] ${
+        fullHeight ? "h-[100dvh] overflow-hidden" : "min-h-[100dvh]"
       }`}
     >
+      {/* Desktop Left Icon Rail (md+) */}
       <aside
         aria-label="主导航"
-        className="flex flex-col items-center gap-[18px] border-r border-[var(--rail-border)] bg-[var(--rail-bg)] pt-3.5 pb-4 text-slate-200"
+        className="hidden flex-col items-center gap-[18px] border-r border-[var(--rail-border)] bg-[var(--rail-bg)] pt-3.5 pb-4 text-slate-200 md:flex"
       >
         <Link
           href="/cases"
@@ -176,18 +177,60 @@ export function AppShell({ topBar, children, fullHeight = false }: AppShellProps
         </div>
       </aside>
 
+      {/* Main Column (Top Header + Main Area) */}
       <div
-        className={`grid grid-rows-[52px_1fr] ${
-          fullHeight ? "h-screen overflow-hidden" : "min-h-screen"
+        className={`flex min-h-0 flex-1 flex-col md:grid md:grid-rows-[52px_1fr] ${
+          fullHeight ? "overflow-hidden" : ""
         }`}
       >
-        <header className="flex h-[52px] items-center justify-between gap-3.5 border-b border-[var(--border)] bg-[var(--bg-surface)] px-[18px]">
-          {topBar}
+        <header className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 md:h-[52px] md:flex-nowrap md:gap-3.5 md:px-[18px] md:py-0">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 md:flex-nowrap md:gap-3.5">
+            {topBar}
+          </div>
+          {/* Mobile Compact Logout Avatar */}
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            title={`${avatarTitle}（点击退出登录）`}
+            aria-label="退出登录"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#1e3a8a] text-[12px] font-semibold text-[var(--brand-soft)] hover:bg-rose-700 hover:text-white md:hidden"
+          >
+            {avatarChar}
+          </button>
         </header>
-        <main className={fullHeight ? "min-h-0 overflow-hidden" : "min-h-0"}>
+        <main className={fullHeight ? "min-h-0 flex-1 overflow-hidden" : "min-h-0 flex-1"}>
           {children}
         </main>
       </div>
+
+      {/* Mobile Bottom Tab Navigation (< md) */}
+      <nav
+        aria-label="移动端主导航"
+        className="safe-pb grid shrink-0 grid-cols-5 border-t border-[var(--rail-border)] bg-[var(--rail-bg)] text-slate-200 md:hidden"
+      >
+        {NAV_ITEMS.map((item) => {
+          const active =
+            pathname === item.href ||
+            pathname.startsWith(`${item.matchPrefix}/`) ||
+            (item.href === "/cases" && pathname === "/");
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={active ? "page" : undefined}
+              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] transition-colors ${
+                active ? "font-semibold text-white" : "text-[var(--rail-muted)]"
+              }`}
+            >
+              {active && (
+                <span className="absolute top-0 right-4 left-4 h-[2.5px] rounded-b bg-[var(--rail-active-bar)]" />
+              )}
+              {item.icon}
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
     </div>
   );
 }

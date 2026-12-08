@@ -281,13 +281,13 @@ export function StudyCriteriaPanel({
       )}
 
       <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-surface)]">
-        <table className="w-full border-collapse text-left text-[12.5px]">
+        <table className="w-full min-w-[560px] border-collapse text-left text-[12.5px]">
           <thead>
             <tr className="border-b border-[var(--border)] bg-[var(--bg-toolbar)] text-[var(--ink-muted)]">
-              <th className="w-24 px-3.5 py-2.5 font-semibold">编号</th>
-              <th className="w-20 px-3.5 py-2.5 font-semibold">类型</th>
+              <th className="w-24 whitespace-nowrap px-3.5 py-2.5 font-semibold">编号</th>
+              <th className="w-20 whitespace-nowrap px-3.5 py-2.5 font-semibold">类型</th>
               <th className="px-3.5 py-2.5 font-semibold">入排标准条文</th>
-              <th className="w-52 px-3.5 py-2.5 font-semibold">证据核查策略</th>
+              <th className="w-52 whitespace-nowrap px-3.5 py-2.5 font-semibold">证据核查策略</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -300,12 +300,12 @@ export function StudyCriteriaPanel({
             ) : (
               visible.map((c) => (
                 <tr key={c.id}>
-                  <td className="font-mono-num px-3.5 py-2.5 font-bold text-[var(--brand)]">
+                  <td className="font-mono-num whitespace-nowrap px-3.5 py-2.5 font-bold text-[var(--brand)]">
                     {c.code}
                   </td>
-                  <td className="px-3.5 py-2.5">
+                  <td className="whitespace-nowrap px-3.5 py-2.5">
                     <span
-                      className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                      className={`inline-block whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-semibold ${
                         c.criterion_type === "inclusion"
                           ? "bg-[var(--pass-bg)] text-[var(--pass-ink)]"
                           : "bg-[var(--fail-bg)] text-[var(--fail-ink)]"

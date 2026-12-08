@@ -20,6 +20,8 @@ interface CaseTreeSidebarProps {
   onSelectNode: (node: WorkbenchNavNode) => void;
   onTriggerUpload?: () => void;
   uploading?: boolean;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
 export function CaseTreeSidebar({
@@ -30,6 +32,8 @@ export function CaseTreeSidebar({
   onSelectNode,
   onTriggerUpload,
   uploading = false,
+  mobileOpen = false,
+  onCloseMobile,
 }: CaseTreeSidebarProps) {
   const [criteriaOpen, setCriteriaOpen] = useState(true);
   const [docsOpen, setDocsOpen] = useState(true);
@@ -63,14 +67,43 @@ export function CaseTreeSidebar({
         : "text-[var(--ink-primary)] hover:bg-[var(--bg-surface)]/80"
     }`;
 
+  const selectAndClose = (node: WorkbenchNavNode) => {
+    onSelectNode(node);
+    onCloseMobile?.();
+  };
+
   return (
-    <aside className="flex w-[264px] shrink-0 flex-col overflow-y-auto border-r border-[var(--border)] bg-[var(--bg-toolbar)] py-2">
-      {/* Subject Overview Node */}
-      <button
-        type="button"
-        onClick={() => onSelectNode({ kind: "subject_info" })}
-        className={rowCls(isSelected({ kind: "subject_info" }))}
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/45 lg:hidden"
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={`${
+          mobileOpen
+            ? "fixed inset-y-0 left-0 z-50 flex w-[280px] max-w-[85vw] shadow-2xl"
+            : "hidden"
+        } shrink-0 flex-col overflow-y-auto border-r border-[var(--border)] bg-[var(--bg-toolbar)] py-2 lg:static lg:z-auto lg:flex lg:w-[264px] lg:shadow-none`}
       >
+        <div className="flex items-center justify-between border-b border-[var(--border)] px-3.5 pb-2 lg:hidden">
+          <span className="text-[13px] font-bold text-[var(--ink-primary)]">案例目录与材料</span>
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="cursor-pointer rounded px-2 py-1 text-[12px] font-semibold text-[var(--brand)] hover:bg-[var(--bg-surface)]"
+          >
+            关闭
+          </button>
+        </div>
+        {/* Subject Overview Node */}
+        <button
+          type="button"
+          onClick={() => selectAndClose({ kind: "subject_info" })}
+          className={rowCls(isSelected({ kind: "subject_info" }))}
+        >
         <span className="truncate">受试者信息</span>
         <span className="flex items-center gap-1.5">
           <ProgressDot done={1} total={1} />
@@ -212,13 +245,14 @@ export function CaseTreeSidebar({
       <div className="mt-1 border-t border-[var(--border-subtle)] pt-1">
         <button
           type="button"
-          onClick={() => onSelectNode({ kind: "queries" })}
+          onClick={() => selectAndClose({ kind: "queries" })}
           className={rowCls(isSelected({ kind: "queries" }))}
         >
           <span className="truncate">通用表单 · 质疑与矛盾</span>
           <QueryStatusDot count={queryCount} alertLevel={caseDetail.identity_alert_level} />
         </button>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }

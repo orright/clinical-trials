@@ -71,6 +71,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
   const [retryingDocId, setRetryingDocId] = useState<string | null>(null);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const refreshCaseDetail = useCallback(async () => {
@@ -190,6 +191,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
 
   const handleSelectNode = (node: WorkbenchNavNode) => {
     setSelectedNode(node);
+    setMobileTreeOpen(false);
     if (node.kind === "document") {
       setActiveDocId(node.docId);
       setActivePageNum(1);
@@ -327,8 +329,11 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
       fullHeight
       topBar={
         <>
-          <span className="text-[15px] font-bold text-[var(--ink-primary)]">受试者入组审核工作台</span>
-          <div className="flex shrink-0 items-center gap-2">
+          <span className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
+            <span className="hidden sm:inline">受试者入组审核工作台</span>
+            <span className="font-mono-num sm:hidden">{caseDetail.screening_id}</span>
+          </span>
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:shrink-0 sm:flex-nowrap sm:gap-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -338,12 +343,13 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
               onChange={(e) => void handleFilesSelected(e.target.files)}
             />
             <Button variant="secondary" size="sm" disabled={uploading} onClick={handleTriggerUpload}>
-              {uploading ? "上传中…" : "补充上传材料"}
+              {uploading ? "上传中…" : <><span className="hidden sm:inline">补充上传材料</span><span className="sm:hidden">补传</span></>}
             </Button>
             {activeRun && (
               <Link href={`/reports?case=${encodeURIComponent(caseDetail.screening_id)}`}>
                 <Button variant="secondary" size="sm">
-                  预览 / 导出报告
+                  <span className="hidden md:inline">预览 / 导出报告</span>
+                  <span className="md:hidden">报告</span>
                 </Button>
               </Link>
             )}
@@ -353,13 +359,25 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
               </Button>
             ) : (
               <>
-                <Button variant="secondary" size="sm" onClick={() => void handleTransition("need_more_info")}>
-                  退回补材
-                </Button>
-                {activeRun && (
-                  <Button variant="secondary" size="sm" onClick={() => void handleTransition("finalized")}>
-                    定稿锁定
+                <span className="hidden md:inline-flex">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleTransition("need_more_info")}
+                  >
+                    退回补材
                   </Button>
+                </span>
+                {activeRun && (
+                  <span className="hidden sm:inline-flex">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void handleTransition("finalized")}
+                    >
+                      定稿锁定
+                    </Button>
+                  </span>
                 )}
                 <Button
                   variant="primary"
@@ -368,13 +386,21 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
                   title={runDisabledReason}
                   onClick={() => void handleStartRun()}
                 >
-                  {runningAi
-                    ? "正在执行审核…"
-                    : hasPendingDocs
-                      ? "材料解析中…"
-                      : activeRun
-                        ? `重新审核 (Run v${runs.length + 1})`
-                        : "发起 AI 入排审核"}
+                  {runningAi ? (
+                    "审核中…"
+                  ) : hasPendingDocs ? (
+                    "解析中…"
+                  ) : activeRun ? (
+                    <>
+                      <span className="hidden sm:inline">重新审核 (Run v{runs.length + 1})</span>
+                      <span className="sm:hidden">重审 v{runs.length + 1}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="hidden sm:inline">发起 AI 入排审核</span>
+                      <span className="sm:hidden">发起审核</span>
+                    </>
+                  )}
                 </Button>
               </>
             )}
@@ -383,7 +409,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
       }
     >
       <div className="flex h-full flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-[var(--border)] bg-[var(--bg-surface)] px-5 py-1.5 text-[12px] text-[var(--ink-secondary)]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-1.5 text-[11.5px] text-[var(--ink-secondary)] md:px-5 md:text-[12px]">
           <span>
             <span className="text-[var(--ink-muted)]">中心：</span>
             <strong className="font-medium text-[var(--ink-primary)]">
@@ -414,8 +440,8 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg-toolbar)] px-5 py-2.5">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-toolbar)] px-3 py-2 md:px-5 md:py-2.5">
+          <div className="flex flex-wrap items-center gap-2 md:gap-3">
             <Link
               href="/cases"
               aria-label="返回受试者列表"
@@ -423,10 +449,17 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
             >
               ←
             </Link>
-            <span className="font-mono-num text-[16px] font-bold text-[var(--ink-primary)]">
+            <button
+              type="button"
+              onClick={() => setMobileTreeOpen(true)}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-[12px] font-semibold text-[var(--ink-primary)] lg:hidden"
+            >
+              ☰ 目录
+            </button>
+            <span className="font-mono-num hidden text-[16px] font-bold text-[var(--ink-primary)] sm:inline">
               {caseDetail.screening_id}
             </span>
-            <span className="rounded-[var(--radius-sm)] bg-[var(--border)]/70 px-2.5 py-0.5 text-[12px] font-medium text-[var(--ink-secondary)]">
+            <span className="rounded-[var(--radius-sm)] bg-[var(--border)]/70 px-2 py-0.5 text-[11.5px] font-medium text-[var(--ink-secondary)] md:text-[12px]">
               {WORKFLOW_ZH[caseDetail.workflow_status] ?? caseDetail.workflow_status}
             </span>
             <select
@@ -449,8 +482,57 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
             onClick={() => setSelectedNode({ kind: "queries" })}
             className="cursor-pointer text-[12px] text-[var(--ink-secondary)] hover:text-[var(--brand)]"
           >
-            待处理质疑：<strong className="font-mono-num text-[var(--ink-primary)]">{queries.length}</strong>
+            质疑：<strong className="font-mono-num text-[var(--ink-primary)]">{queries.length}</strong>
           </button>
+        </div>
+
+        {/* Mobile Quick View Tabs (< lg) */}
+        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] lg:hidden">
+          {(
+            [
+              {
+                key: "subject",
+                label: "受试者信息",
+                active: selectedNode.kind === "subject_info",
+                onClick: () => handleSelectNode({ kind: "subject_info" }),
+              },
+              {
+                key: "criteria",
+                label: `入排评估 (${activeRun ? activeRun.criteria_assessments.length : 0})`,
+                active: selectedNode.kind === "criteria",
+                onClick: () => handleSelectNode({ kind: "criteria", section: "all" }),
+              },
+              {
+                key: "docs",
+                label: `临床材料 (${caseDetail.documents.length})`,
+                active: selectedNode.kind === "document",
+                onClick: () => {
+                  const targetDoc = activeDocId || caseDetail.documents[0]?.id;
+                  if (targetDoc) handleSelectNode({ kind: "document", docId: targetDoc });
+                  else setMobileTreeOpen(true);
+                },
+              },
+              {
+                key: "queries",
+                label: `质疑 (${queries.length})`,
+                active: selectedNode.kind === "queries",
+                onClick: () => handleSelectNode({ kind: "queries" }),
+              },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={tab.onClick}
+              className={`shrink-0 cursor-pointer rounded-[var(--radius-sm)] px-2.5 py-1 font-semibold whitespace-nowrap transition-colors ${
+                tab.active
+                  ? "bg-[var(--brand)] text-white"
+                  : "bg-[var(--bg-toolbar)] text-[var(--ink-secondary)]"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         {liveRunJob && <RunProgressBanner job={liveRunJob} />}
@@ -483,6 +565,8 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
             onSelectNode={handleSelectNode}
             onTriggerUpload={handleTriggerUpload}
             uploading={uploading}
+            mobileOpen={mobileTreeOpen}
+            onCloseMobile={() => setMobileTreeOpen(false)}
           />
 
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]">
@@ -507,7 +591,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
                 uploading={uploading}
               />
             ) : (
-              <div className="min-h-0 flex-1 overflow-y-auto px-7 py-5">
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-7 md:py-5">
                 {selectedNode.kind === "subject_info" && (
                   <SubjectInfoPanel
                     caseDetail={caseDetail}
@@ -563,7 +647,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
               </div>
             )}
 
-            <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--bg-toolbar)] px-6 py-2 text-[11.5px] text-[var(--ink-muted)]">
+            <div className="hidden items-center justify-between border-t border-[var(--border)] bg-[var(--bg-toolbar)] px-6 py-2 text-[11.5px] text-[var(--ink-muted)] sm:flex">
               <span className="font-mono-num">
                 更新时间：{caseDetail.updated_at.slice(0, 19).replace("T", " ")} | 标准版本：
                 {activeRun?.criteria_version_label ?? "V2.1"}

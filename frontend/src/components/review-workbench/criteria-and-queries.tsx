@@ -238,13 +238,13 @@ export function QueriesPanel({
           ))}
         </div>
       )}
-      <div className="mt-4 flex gap-2">
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         <input
           type="text"
           value={newQueryText}
           onChange={(e) => setNewQueryText(e.target.value)}
           placeholder="输入源文档笔误、缺失参考范围或待研究者澄清的问题…"
-          className="h-9 flex-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] px-3"
+          className="h-9 min-w-0 flex-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] px-3"
         />
         <Button variant="primary" size="sm" onClick={() => void submit()}>
           发起质疑
@@ -366,9 +366,12 @@ export function SubjectInfoPanel({
               : "尚未发起 AI 入排审核",
           ],
         ].map(([k, v]) => (
-          <div key={k} className="grid grid-cols-[200px_1fr] items-center py-3.5">
-            <dt className="text-[var(--ink-secondary)]">{k}</dt>
-            <dd className="font-mono-num font-medium text-[var(--ink-primary)]">{v}</dd>
+          <div
+            key={k}
+            className="grid grid-cols-1 gap-0.5 py-2.5 sm:grid-cols-[200px_1fr] sm:items-center sm:py-3.5"
+          >
+            <dt className="text-[12px] text-[var(--ink-secondary)] sm:text-[13px]">{k}</dt>
+            <dd className="font-mono-num break-words font-medium text-[var(--ink-primary)]">{v}</dd>
           </div>
         ))}
       </dl>

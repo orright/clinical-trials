@@ -268,16 +268,18 @@ export default function CasesDashboardPage() {
       fullHeight
       topBar={
         <>
-          <div className="flex items-center gap-3 whitespace-nowrap">
-            <span className="text-[15px] font-bold text-[var(--ink-primary)]">受试者入组审核</span>
-            <span className="font-mono-num rounded-[var(--radius-sm)] bg-[var(--brand-soft)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--brand)]">
+          <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+            <span className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
+              受试者入组审核
+            </span>
+            <span className="font-mono-num hidden rounded-[var(--radius-sm)] bg-[var(--brand-soft)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--brand)] sm:inline">
               {versionLabel}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <Link
               href="/studies"
-              className="inline-flex h-8 items-center whitespace-nowrap rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-toolbar)]"
+              className="hidden h-8 items-center whitespace-nowrap rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-toolbar)] sm:inline-flex"
             >
               项目管理
             </Link>
@@ -292,17 +294,18 @@ export default function CasesDashboardPage() {
               }}
             >
               <UploadIcon />
-              新建受试者与上传
+              <span className="hidden sm:inline">新建受试者与上传</span>
+              <span className="sm:hidden">新建上传</span>
             </Button>
           </div>
         </>
       }
     >
       <div className="flex h-full flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg-surface)] px-5 py-2 text-[12px] text-[var(--ink-secondary)]">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-            <label className="inline-flex items-center gap-1">
-              <span className="text-[var(--ink-muted)]">项目：</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-[12px] text-[var(--ink-secondary)] md:px-5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+            <label className="inline-flex max-w-full items-center gap-1">
+              <span className="shrink-0 text-[var(--ink-muted)]">项目：</span>
               {studies.length > 0 ? (
                 <select
                   value={activeStudyId}
@@ -310,7 +313,7 @@ export default function CasesDashboardPage() {
                     setSiteFilter("all");
                     void loadLiveCases(e.target.value);
                   }}
-                  className="max-w-[380px] cursor-pointer rounded bg-transparent font-medium text-[var(--ink-primary)] outline-none hover:text-[var(--brand)]"
+                  className="max-w-[230px] cursor-pointer truncate rounded bg-transparent font-medium text-[var(--ink-primary)] outline-none hover:text-[var(--brand)] sm:max-w-[380px]"
                 >
                   {studies.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -340,22 +343,24 @@ export default function CasesDashboardPage() {
               </select>
             </label>
           </div>
-          <span className="font-mono-num text-[11.5px] text-[var(--ink-muted)]">
+          <span className="font-mono-num hidden text-[11.5px] text-[var(--ink-muted)] md:inline">
             GCP 四级隔离 · 脱敏归档
           </span>
         </div>
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-5 py-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-[16px] font-bold text-[var(--ink-primary)]">受试者</h1>
+          <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-3 py-3 md:px-5 md:py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2">
+                <h1 className="text-[15px] font-bold text-[var(--ink-primary)] sm:text-[16px]">
+                  受试者
+                </h1>
                 <span className="font-mono-num rounded-[var(--radius-sm)] bg-[var(--bg-surface)] px-2 py-0.5 text-[12px] text-[var(--ink-muted)]">
                   共 {allRows.length} 例
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 text-[12px] text-[var(--ink-secondary)]">
+              <div className="flex w-full flex-wrap items-center gap-2.5 text-[12px] text-[var(--ink-secondary)] sm:w-auto sm:gap-3">
                 <label className="inline-flex cursor-pointer items-center gap-1.5 select-none">
                   <input
                     type="checkbox"
@@ -366,7 +371,7 @@ export default function CasesDashboardPage() {
                   <span>仅看待复核 / 待补材</span>
                 </label>
 
-                <Link href="/reports" className="hover:text-[var(--brand)]">
+                <Link href="/reports" className="hidden hover:text-[var(--brand)] sm:inline">
                   导出汇总
                 </Link>
 
@@ -375,7 +380,7 @@ export default function CasesDashboardPage() {
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   placeholder="搜索受试者编号"
-                  className="h-8 w-44 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] focus:border-[var(--brand)]"
+                  className="h-8 w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] focus:border-[var(--brand)] sm:w-44"
                 />
               </div>
             </div>

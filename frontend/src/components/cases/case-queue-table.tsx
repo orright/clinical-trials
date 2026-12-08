@@ -60,7 +60,110 @@ export function CaseQueueTable({
   onRequestDelete,
 }: CaseQueueTableProps) {
   return (
-    <div className="mt-3 overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-surface)]">
+    <div className="mt-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-surface)]">
+      {/* Mobile Card List (< md) */}
+      <div className="divide-y divide-[var(--border-subtle)] md:hidden">
+        {loading ? (
+          <div className="px-4 py-10 text-center text-[13px] text-[var(--ink-muted)]">
+            正在加载授权中心受试者列表…
+          </div>
+        ) : visibleCases.length === 0 ? (
+          <div className="px-4 py-10 text-center text-[13px] text-[var(--ink-muted)]">
+            当前筛选条件下暂无受试者记录
+          </div>
+        ) : (
+          visibleCases.map((item) => {
+            const st = STATUS_TEXT_MAP[item.workflowState];
+            const isParsing = (item.parsingDocuments ?? 0) > 0;
+            const pct = Math.max(8, Math.min(99, item.parseProgress?.progress ?? 12));
+            return (
+              <div key={item.backendId ?? item.caseId} className="space-y-2.5 p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Link
+                        href={`/cases/${item.caseId}`}
+                        className="font-mono-num text-[14.5px] font-bold text-[var(--brand)] hover:underline"
+                      >
+                        {item.caseId}
+                      </Link>
+                      <span className="font-mono-num rounded bg-[var(--bg-toolbar)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+                        {item.criteriaVersion}
+                      </span>
+                      <span className={`text-[12px] font-semibold ${st.colorClass}`}>
+                        {st.label}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
+                      {item.sex} · {item.ageLabel} · 筛选日{" "}
+                      <span className="font-mono-num">{item.screeningDate}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onRequestDelete(item)}
+                    title={`删除受试者 ${item.caseId}`}
+                    aria-label={`删除受试者 ${item.caseId}`}
+                    className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--ink-muted)] hover:border-[var(--fail-ink)] hover:bg-[var(--fail-bg)] hover:text-[var(--fail-ink)]"
+                  >
+                    <TrashIcon />
+                  </button>
+                </div>
+
+                {isParsing ? (
+                  <div className="rounded-[var(--radius-sm)] bg-[var(--brand-soft)]/50 px-2.5 py-2">
+                    <div className="flex items-center justify-between text-[11.5px] font-semibold text-[var(--brand)]">
+                      <span>
+                        {item.parseProgress?.totalPages
+                          ? `材料解析中 ${item.parseProgress.page ?? 0}/${item.parseProgress.totalPages}p`
+                          : `材料解析中 (${item.parsingDocuments} 份)`}
+                      </span>
+                      <span className="font-mono-num">{pct}%</span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/80">
+                      <div
+                        className="h-full animate-pulse rounded-full bg-[var(--brand)] transition-all duration-300"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2 rounded-[var(--radius-sm)] bg-[var(--bg-toolbar)] px-2.5 py-2 text-[11.5px]">
+                    <div>
+                      <div className="text-[var(--ink-muted)]">有效页</div>
+                      <div className="font-mono-num mt-0.5 font-semibold text-[var(--ink-primary)]">
+                        {item.validPages}/{item.totalPages}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--ink-muted)]">入选</div>
+                      <div className="font-mono-num mt-0.5 font-semibold text-[var(--ink-primary)]">
+                        {item.inclusionDone}/{item.inclusionTotal}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--ink-muted)]">排除</div>
+                      <div className="font-mono-num mt-0.5 font-semibold text-[var(--ink-primary)]">
+                        {item.exclusionDone}/{item.exclusionTotal}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <Link
+                  href={`/cases/${item.caseId}`}
+                  className="flex h-9 w-full items-center justify-center rounded-[var(--radius-md)] border border-[var(--brand)]/35 bg-[var(--brand-soft)]/60 text-[12.5px] font-semibold text-[var(--brand)] active:bg-[var(--brand)] active:text-white"
+                >
+                  进入审核工作台 →
+                </Link>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Full Table (md+) */}
+      <div className="hidden overflow-x-auto md:block">
       <table className="w-full border-collapse text-left">
         <thead>
           <tr className="border-b border-[var(--border)] bg-[var(--bg-toolbar)] text-[12px] text-[var(--ink-muted)]">
@@ -236,8 +339,9 @@ export function CaseQueueTable({
           )}
         </tbody>
       </table>
+      </div>
 
-      <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--bg-toolbar)] px-4 py-2 text-[12px] text-[var(--ink-muted)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--bg-toolbar)] px-4 py-2 text-[11.5px] text-[var(--ink-muted)] md:text-[12px]">
         <span>
           共 {visibleCases.length} / {totalCount} 例受试者
           {liveMode ? "（已接入实时后端与腾讯云 COS）" : "（离线演示模式）"}

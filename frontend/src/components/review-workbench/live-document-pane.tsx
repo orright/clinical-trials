@@ -332,17 +332,17 @@ export function LiveDocumentPane({
 
       {/* Main Split Canvas: Left Original Scan Image + Right Extracted OCR Text */}
       <div
-        className={`grid min-h-0 flex-1 overflow-hidden ${
+        className={`grid min-h-0 flex-1 overflow-y-auto xl:overflow-hidden ${
           viewMode === "split" ? "grid-cols-1 xl:grid-cols-2" : "grid-cols-1"
         }`}
       >
         {showOriginal && (
-          <div className="flex min-h-0 flex-col border-b border-[var(--border)] bg-[#e8edf5]/60 xl:border-b-0 xl:border-r">
-            <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-surface)]/90 px-3.5 py-1.5 text-[11.5px]">
+          <div className="flex min-h-[340px] flex-col border-b border-[var(--border)] bg-[#e8edf5]/60 xl:min-h-0 xl:border-b-0 xl:border-r">
+            <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[var(--border)] bg-[var(--bg-surface)]/90 px-3 py-1.5 text-[11.5px]">
               <span className="font-semibold text-[var(--ink-primary)]">
                 原始扫描稿 · 第 P{effectivePageNum} 页
               </span>
-              <span className="text-[11px] text-[var(--ink-muted)]">
+              <span className="hidden text-[11px] text-[var(--ink-muted)] sm:inline">
                 已记录原件查阅审计 · 受 unredacted_pii_view 鉴权保护
               </span>
             </div>
