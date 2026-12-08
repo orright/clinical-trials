@@ -3,23 +3,26 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { OrgDirectoryPanel } from "@/components/org/org-directory-panel";
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
 import {
   createOrgUserApi,
+  fetchOrgDirectoryApi,
   fetchOrgOverviewApi,
   fetchOrgUsersApi,
   updateOrgProfileApi,
   updateOrgUserApi,
+  type ApiOrgDirectoryItem,
   type ApiOrgOverview,
   type ApiOrgUser,
 } from "@/lib/api-admin";
 import { ApiError, getAuthSession } from "@/lib/api-client";
 
 export default function OrgManagementPage() {
-  const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [org, setOrg] = useState<ApiOrgOverview | null>(null);
+  const [orgDirectory, setOrgDirectory] = useState<ApiOrgDirectoryItem[]>([]);
   const [users, setUsers] = useState<ApiOrgUser[]>([]);
   const [canListUsers, setCanListUsers] = useState(true);
   const [currentUserId, setCurrentUserId] = useState("");
@@ -41,16 +44,19 @@ export default function OrgManagementPage() {
   const loadData = useCallback(async () => {
     const session = getAuthSession();
     if (!session) {
-      setAuthenticated(false);
       setLoading(false);
       return;
     }
-    setAuthenticated(true);
     setCurrentUserId(session.user.id);
     try {
       const overview = await fetchOrgOverviewApi();
       setOrg(overview);
       setOrgNameDraft(overview.name);
+      if (overview.can_manage_org) {
+        setOrgDirectory(await fetchOrgDirectoryApi().catch(() => [] as ApiOrgDirectoryItem[]));
+      } else {
+        setOrgDirectory([]);
+      }
       try {
         setUsers(await fetchOrgUsersApi());
         setCanListUsers(true);
@@ -207,15 +213,6 @@ export default function OrgManagementPage() {
         <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
           正在加载机构数据…
         </div>
-      ) : !authenticated ? (
-        <div className="flex h-full flex-col items-center justify-center gap-3 text-[13px]">
-          <div className="text-[var(--ink-secondary)]">请先登录后管理机构与成员账号</div>
-          <Link href="/login">
-            <Button variant="primary" size="sm">
-              前往登录
-            </Button>
-          </Link>
-        </div>
       ) : (
         <div className="h-full overflow-y-auto bg-[var(--bg-canvas)] p-6">
           <div className="mx-auto max-w-[1120px] space-y-5">
@@ -320,6 +317,22 @@ export default function OrgManagementPage() {
                   ))}
                 </div>
               </section>
+            )}
+
+            {/* Multi-Tenant Organization Directory (Org Admin Only) */}
+            {org?.can_manage_org && (
+              <OrgDirectoryPanel
+                orgs={orgDirectory}
+                onReload={loadData}
+                onNotice={(msg) => {
+                  setErrorMsg(null);
+                  setNotice(msg);
+                }}
+                onError={(msg) => {
+                  setNotice(null);
+                  setErrorMsg(msg);
+                }}
+              />
             )}
 
             {/* Create User Inline Panel */}

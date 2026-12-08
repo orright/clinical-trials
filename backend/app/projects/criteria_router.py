@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +23,7 @@ from app.projects.schemas import (
     CriterionItemOut,
 )
 from app.schemas.criteria import EvidencePolicy, parse_assessment_table_json
+from app.workflow_engine.models import AssessmentRun
 
 router = APIRouter(prefix="/studies", tags=["criteria"])
 
@@ -369,3 +370,74 @@ async def publish_criteria_version(
     )
     await db.commit()
     return await load_version_out(db, version)
+
+
+@router.delete(
+    "/{study_id}/criteria-versions/{version_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_criteria_version(
+    study_id: uuid.UUID,
+    version_id: uuid.UUID,
+    auth: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    study = await ensure_study_access(
+        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
+    )
+    version = (
+        await db.execute(
+            select(CriteriaVersion)
+            .where(CriteriaVersion.id == version_id, CriteriaVersion.study_id == study.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if version is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="入排标准版本不存在")
+
+    run_count = int(
+        (
+            await db.execute(
+                select(func.count(AssessmentRun.id)).where(
+                    AssessmentRun.criteria_version_id == version.id
+                )
+            )
+        ).scalar_one()
+    )
+    if run_count > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"该入排标准版本已关联 {run_count} 条历史审核轮次，为保证临床审核可追溯不可删除"
+                "（如需清理请先删除对应受试者案例）"
+            ),
+        )
+
+    criteria_count = int(
+        (
+            await db.execute(
+                select(func.count(Criterion.id)).where(Criterion.version_id == version.id)
+            )
+        ).scalar_one()
+    )
+    version_label = version.version_label
+    version_status = version.status
+
+    await db.execute(delete(CriteriaVersion).where(CriteriaVersion.id == version.id))
+    await record_audit_event(
+        db,
+        org_id=auth.org.id,
+        study_id=study.id,
+        actor_user_id=auth.user.id,
+        actor_name=auth.user.full_name,
+        actor_role=auth.primary_role_label(),
+        action_code="CRITERIA_VERSION_DELETED",
+        action_label="删除入排标准版本",
+        target_label=f"{study.code} · {version_label}",
+        detail=(
+            f"删除{'已发布' if version_status == CriteriaVersionStatus.PUBLISHED.value else '草稿'}"
+            f"入排标准版本（含 {criteria_count} 条标准，关联审核轮次 0 条）"
+        ),
+    )
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

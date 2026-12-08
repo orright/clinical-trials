@@ -279,6 +279,15 @@ export async function publishCriteriaVersionApi(
   );
 }
 
+export async function deleteCriteriaVersionApi(
+  studyId: string,
+  versionId: string,
+): Promise<void> {
+  await apiFetch<void>(`/studies/${studyId}/criteria-versions/${versionId}`, {
+    method: "DELETE",
+  });
+}
+
 export async function fetchAuditLogsApi(params: {
   keyword?: string;
   role?: string;

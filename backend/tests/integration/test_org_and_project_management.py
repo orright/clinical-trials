@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import AsyncIterator
+from datetime import date
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -8,8 +9,10 @@ from sqlalchemy import select
 from app.audit.models import AuditLog
 from app.auth.models import Organization, User
 from app.auth.security import hash_password
+from app.cases.models import ScreeningCase
 from app.core.database import AsyncSessionLocal, engine
 from app.main import app
+from app.workflow_engine.models import AssessmentRun, AssessmentRunStatus
 
 
 @pytest.fixture(autouse=True)
@@ -239,4 +242,191 @@ async def test_org_and_project_management_crud_and_security_guards() -> None:
                 "STUDY_UPDATED",
                 "SITE_UPDATED",
                 "MEMBERSHIP_REVOKED",
+            }.issubset(codes)
+
+
+@pytest.mark.asyncio
+async def test_org_create_delete_study_delete_and_criteria_delete() -> None:
+    suffix = uuid.uuid4().hex[:8]
+    password = f"DelAdm!{suffix}"
+    admin_email = f"del-adm-{suffix}@synthetic-org.local"
+    pm_email = f"del-pm-{suffix}@synthetic-org.local"
+
+    async with AsyncSessionLocal() as db:
+        org = Organization(code=f"ORG-MAIN-{suffix}", name=f"主机构-{suffix}")
+        db.add(org)
+        await db.flush()
+        pw_hash = hash_password(password)
+        u_adm = User(
+            org_id=org.id,
+            email=admin_email,
+            full_name="主机构管理员",
+            password_hash=pw_hash,
+            is_org_admin=True,
+        )
+        u_pm = User(
+            org_id=org.id,
+            email=pm_email,
+            full_name="普通成员",
+            password_hash=pw_hash,
+            is_org_admin=False,
+        )
+        db.add_all([u_adm, u_pm])
+        await db.commit()
+        org_id = org.id
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        adm_tok = (
+            await client.post(
+                "/api/v1/auth/login", json={"email": admin_email, "password": password}
+            )
+        ).json()["access_token"]
+        adm_h = {"Authorization": f"Bearer {adm_tok}"}
+
+        pm_tok = (
+            await client.post("/api/v1/auth/login", json={"email": pm_email, "password": password})
+        ).json()["access_token"]
+        pm_h = {"Authorization": f"Bearer {pm_tok}"}
+
+        # 1. Org create/list/delete + guards
+        assert (await client.get("/api/v1/org/list", headers=pm_h)).status_code == 403
+        assert (
+            await client.post(
+                "/api/v1/org",
+                headers=pm_h,
+                json={"code": f"NO-{suffix}", "name": "无权机构"},
+            )
+        ).status_code == 403
+
+        new_org_admin_email = f"sub-adm-{suffix}@synthetic-org.local"
+        created_org = await client.post(
+            "/api/v1/org",
+            headers=adm_h,
+            json={
+                "code": f"ORG-SUB-{suffix}",
+                "name": f"新建子机构-{suffix}",
+                "admin_email": new_org_admin_email,
+                "admin_full_name": "子机构管理员",
+                "admin_password": password,
+            },
+        )
+        assert created_org.status_code == 201, created_org.text
+        sub_org_id = created_org.json()["id"]
+        assert created_org.json()["user_count"] == 1
+
+        # Duplicate org code -> 409
+        dup_org = await client.post(
+            "/api/v1/org",
+            headers=adm_h,
+            json={"code": f"ORG-SUB-{suffix}", "name": "重复编号"},
+        )
+        assert dup_org.status_code == 409
+
+        # List includes both main & sub org
+        org_list = await client.get("/api/v1/org/list", headers=adm_h)
+        assert org_list.status_code == 200
+        ids = {o["id"] for o in org_list.json()}
+        assert str(org_id) in ids and sub_org_id in ids
+
+        # Cannot delete current org -> 422
+        assert (await client.delete(f"/api/v1/org/{org_id}", headers=adm_h)).status_code == 422
+
+        # Delete newly created unused org -> 204
+        del_org = await client.delete(f"/api/v1/org/{sub_org_id}", headers=adm_h)
+        assert del_org.status_code == 204, del_org.text
+
+        # 2. Study + Criteria import + Criteria delete (unused OK, referenced by run 409)
+        study_id = (
+            await client.post(
+                "/api/v1/studies",
+                headers=adm_h,
+                json={"code": f"DEL-STD-{suffix}", "name": "待删除测试项目"},
+            )
+        ).json()["id"]
+        site_id = (
+            await client.post(
+                f"/api/v1/studies/{study_id}/sites",
+                headers=adm_h,
+                json={"code": "S01", "name": "中心一"},
+            )
+        ).json()["id"]
+
+        sample_table = {
+            "入选标准评估": [{"序号": "1", "评估内容": "年龄 1-18 岁"}],
+            "排除标准评估": [{"序号": "1", "评估内容": "合并严重感染"}],
+        }
+        v_draft = await client.post(
+            f"/api/v1/studies/{study_id}/criteria-versions/import-json",
+            headers=adm_h,
+            json={"version_label": "V1.0-draft", "payload": sample_table, "auto_publish": False},
+        )
+        assert v_draft.status_code == 201
+        v_draft_id = v_draft.json()["id"]
+
+        # Delete unused draft version -> 204
+        del_draft = await client.delete(
+            f"/api/v1/studies/{study_id}/criteria-versions/{v_draft_id}",
+            headers=adm_h,
+        )
+        assert del_draft.status_code == 204, del_draft.text
+
+        # Import & publish V2.0 -> attach an AssessmentRun -> delete must be blocked (409)
+        v_pub = await client.post(
+            f"/api/v1/studies/{study_id}/criteria-versions/import-json",
+            headers=adm_h,
+            json={"version_label": "V2.0-pub", "payload": sample_table, "auto_publish": True},
+        )
+        assert v_pub.status_code == 201
+        v_pub_id = v_pub.json()["id"]
+
+        async with AsyncSessionLocal() as db:
+            case = ScreeningCase(
+                org_id=org_id,
+                study_id=uuid.UUID(study_id),
+                site_id=uuid.UUID(site_id),
+                screening_id=f"SC-{suffix}",
+                screening_date=date(2026, 6, 1),
+            )
+            db.add(case)
+            await db.flush()
+            run = AssessmentRun(
+                org_id=org_id,
+                study_id=uuid.UUID(study_id),
+                site_id=uuid.UUID(site_id),
+                case_id=case.id,
+                run_number=1,
+                criteria_version_id=uuid.UUID(v_pub_id),
+                criteria_version_label="V2.0-pub",
+                status=AssessmentRunStatus.COMPLETED.value,
+            )
+            db.add(run)
+            await db.commit()
+
+        blocked_del = await client.delete(
+            f"/api/v1/studies/{study_id}/criteria-versions/{v_pub_id}",
+            headers=adm_h,
+        )
+        assert blocked_del.status_code == 409
+
+        # 3. Delete study (non-admin 403; org admin cleanly cascades cases + runs + criteria)
+        assert (await client.delete(f"/api/v1/studies/{study_id}", headers=pm_h)).status_code == 403
+
+        del_study = await client.delete(f"/api/v1/studies/{study_id}", headers=adm_h)
+        assert del_study.status_code == 200, del_study.text
+        assert del_study.json()["deleted_cases"] == 1
+        assert (await client.get(f"/api/v1/studies/{study_id}", headers=adm_h)).status_code == 404
+
+        # Verify audit events were appended cleanly
+        async with AsyncSessionLocal() as db:
+            codes = set(
+                (await db.execute(select(AuditLog.action_code).where(AuditLog.org_id == org_id)))
+                .scalars()
+                .all()
+            )
+            assert {
+                "ORG_CREATED",
+                "ORG_DELETED",
+                "CRITERIA_VERSION_DELETED",
+                "STUDY_DELETED",
             }.issubset(codes)

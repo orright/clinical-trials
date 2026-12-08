@@ -7,6 +7,7 @@ import { UploadIcon } from "@/components/ui/icons";
 import {
   ApiError,
   createCriteriaDraftApi,
+  deleteCriteriaVersionApi,
   importCriteriaJsonApi,
   publishCriteriaVersionApi,
   type ApiCriteriaVersion,
@@ -34,6 +35,7 @@ export function StudyCriteriaPanel({
   study,
   versions,
   selectedVersionId,
+  canManage = true,
   onSelectVersion,
   onReload,
   onNotice,
@@ -42,6 +44,7 @@ export function StudyCriteriaPanel({
   study: ApiStudy;
   versions: ApiCriteriaVersion[];
   selectedVersionId: string | null;
+  canManage?: boolean;
   onSelectVersion: (id: string) => void;
   onReload: () => Promise<void>;
   onNotice: (msg: string) => void;
@@ -49,6 +52,7 @@ export function StudyCriteriaPanel({
 }) {
   const [filter, setFilter] = useState<"all" | "inclusion" | "exclusion">("all");
   const [importOpen, setImportOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [importLabel, setImportLabel] = useState(`V${versions.length + 1}.0`);
   const [importJsonText, setImportJsonText] = useState(SAMPLE_IMPORT_JSON);
   const [busy, setBusy] = useState(false);
@@ -108,13 +112,32 @@ export function StudyCriteriaPanel({
     }
   };
 
+  const handleDeleteVersion = async () => {
+    if (!activeVersion) return;
+    setBusy(true);
+    try {
+      const deletedLabel = activeVersion.version_label;
+      await deleteCriteriaVersionApi(study.id, activeVersion.id);
+      setConfirmDeleteOpen(false);
+      await onReload();
+      onNotice(`已删除入排标准版本 ${deletedLabel}，并写入只追加审计日志`);
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : "删除入排标准版本失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={activeVersion?.id ?? ""}
-            onChange={(e) => onSelectVersion(e.target.value)}
+            onChange={(e) => {
+              setConfirmDeleteOpen(false);
+              onSelectVersion(e.target.value);
+            }}
             className="font-mono-num h-8 rounded border border-[var(--border-strong)] bg-white px-2.5 text-[12.5px] font-semibold"
           >
             {versions.length === 0 ? (
@@ -153,30 +176,73 @@ export function StudyCriteriaPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => setImportOpen((o) => !o)}>
-            <UploadIcon />
-            导入评估表 JSON
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={busy}
-            onClick={() => void handleCloneDraft()}
-          >
-            克隆修订草稿
-          </Button>
-          {activeVersion?.status === "draft" && (
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busy}
-              onClick={() => void handlePublish()}
-            >
-              发布并锁定版本
-            </Button>
+          {canManage && (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => setImportOpen((o) => !o)}>
+                <UploadIcon />
+                导入评估表 JSON
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => void handleCloneDraft()}
+              >
+                克隆修订草稿
+              </Button>
+              {activeVersion?.status === "draft" && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handlePublish()}
+                >
+                  发布并锁定版本
+                </Button>
+              )}
+              {activeVersion && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setConfirmDeleteOpen((prev) => !prev)}
+                  className="text-[var(--fail-ink)] hover:bg-[var(--fail-bg)] hover:text-[var(--fail-ink)]"
+                >
+                  删除当前版本
+                </Button>
+              )}
+            </>
           )}
         </div>
       </div>
+
+      {confirmDeleteOpen && activeVersion && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--fail-border)] bg-[var(--fail-bg)] px-4 py-3 text-[12.5px]">
+          <span className="font-semibold text-[var(--fail-ink)]">
+            确认删除入排标准版本「{activeVersion.version_label}」（
+            {activeVersion.status === "published" ? "已发布锁定" : "草稿"}，共{" "}
+            {activeVersion.criteria.length} 条）？若已关联历史审核轮次，后端将按合规要求拦截删除。
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => setConfirmDeleteOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={busy}
+              onClick={() => void handleDeleteVersion()}
+            >
+              {busy ? "删除中…" : "确认删除版本"}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {importOpen && (
         <div className="rounded-[var(--radius-md)] border border-[var(--brand)]/35 bg-[var(--bg-toolbar)]/70 p-4">

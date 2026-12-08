@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/shell/app-shell";
 import { StudyCriteriaPanel } from "@/components/studies/study-criteria-panel";
+import { StudyDeleteModal } from "@/components/studies/study-delete-modal";
 import {
   StudyMembershipsPanel,
   StudySitesPanel,
@@ -12,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   createStudyApi,
+  deleteStudyApi,
   fetchOrgUsersApi,
   fetchStudyMembershipsApi,
   updateStudyApi,
@@ -30,7 +32,6 @@ import {
 type ProjectTab = "criteria" | "sites" | "members";
 
 export default function StudiesManagementPage() {
-  const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isOrgAdmin, setIsOrgAdmin] = useState(false);
 
@@ -45,6 +46,8 @@ export default function StudiesManagementPage() {
   const [canManageStudy, setCanManageStudy] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletingStudy, setDeletingStudy] = useState(false);
   const [newCode, setNewCode] = useState("");
   const [newName, setNewName] = useState("");
   const [newStrictPii, setNewStrictPii] = useState(true);
@@ -85,11 +88,9 @@ export default function StudiesManagementPage() {
     async (preferredId?: string) => {
       const session = getAuthSession();
       if (!session) {
-        setAuthenticated(false);
         setLoading(false);
         return;
       }
-      setAuthenticated(true);
       setIsOrgAdmin(session.user.is_org_admin);
       try {
         const list = await fetchStudiesApi();
@@ -176,6 +177,27 @@ export default function StudiesManagementPage() {
     }
   };
 
+  const handleDeleteStudy = async () => {
+    if (!activeStudy) return;
+    setDeletingStudy(true);
+    setErrorMsg(null);
+    try {
+      const receipt = await deleteStudyApi(activeStudy.id);
+      setDeleteOpen(false);
+      setSelectedStudyId("");
+      setVersions([]);
+      setMemberships([]);
+      await loadStudies();
+      setNotice(
+        `已永久删除试验项目 [${receipt.code}]（同步清理受试者案例 ${receipt.deleted_cases} 例、存储对象 ${receipt.purged_storage_objects} 个）`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "删除试验项目失败");
+    } finally {
+      setDeletingStudy(false);
+    }
+  };
+
   return (
     <AppShell
       fullHeight
@@ -210,15 +232,6 @@ export default function StudiesManagementPage() {
       {loading ? (
         <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
           正在加载试验项目列表…
-        </div>
-      ) : !authenticated ? (
-        <div className="flex h-full flex-col items-center justify-center gap-3 text-[13px]">
-          <div className="text-[var(--ink-secondary)]">请先登录后管理试验项目、中心与入排标准</div>
-          <Link href="/login">
-            <Button variant="primary" size="sm">
-              前往登录
-            </Button>
-          </Link>
         </div>
       ) : (
         <div className="grid h-full grid-cols-1 overflow-y-auto lg:grid-cols-[288px_1fr] lg:overflow-hidden">
@@ -410,6 +423,16 @@ export default function StudiesManagementPage() {
                               编辑项目配置
                             </Button>
                           )}
+                          {isOrgAdmin && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setDeleteOpen(true)}
+                              className="text-[var(--fail-ink)] hover:bg-[var(--fail-bg)] hover:text-[var(--fail-ink)]"
+                            >
+                              删除项目
+                            </Button>
+                          )}
                           <Link href="/cases">
                             <Button variant="primary" size="sm">
                               进入受试者筛查 →
@@ -451,6 +474,7 @@ export default function StudiesManagementPage() {
                         study={activeStudy}
                         versions={versions}
                         selectedVersionId={selectedVersionId}
+                        canManage={canManageStudy}
                         onSelectVersion={setSelectedVersionId}
                         onReload={() => loadStudies(activeStudy.id)}
                         onNotice={(m) => {
@@ -500,6 +524,14 @@ export default function StudiesManagementPage() {
             </div>
           </section>
         </div>
+      )}
+      {deleteOpen && activeStudy && (
+        <StudyDeleteModal
+          study={activeStudy}
+          deleting={deletingStudy}
+          onCancel={() => setDeleteOpen(false)}
+          onConfirm={handleDeleteStudy}
+        />
       )}
     </AppShell>
   );

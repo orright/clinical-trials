@@ -57,6 +57,13 @@ class StudyOut(BaseModel):
     active_version_published_at: datetime | None = None
 
 
+class StudyDeleteReceiptOut(BaseModel):
+    study_id: uuid.UUID
+    code: str
+    deleted_cases: int
+    purged_storage_objects: int
+
+
 class MembershipCreate(BaseModel):
     user_id: uuid.UUID
     site_id: uuid.UUID | None = None

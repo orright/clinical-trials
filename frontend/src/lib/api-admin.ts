@@ -12,6 +12,25 @@ export interface ApiOrgOverview {
   can_manage_org: boolean;
 }
 
+export interface ApiOrgDirectoryItem {
+  id: string;
+  code: string;
+  name: string;
+  created_at: string;
+  user_count: number;
+  study_count: number;
+  site_count: number;
+  case_count: number;
+  is_current: boolean;
+}
+
+export interface ApiStudyDeleteReceipt {
+  study_id: string;
+  code: string;
+  deleted_cases: number;
+  purged_storage_objects: number;
+}
+
 export interface ApiOrgUser {
   id: string;
   email: string;
@@ -48,6 +67,27 @@ export async function updateOrgProfileApi(name: string): Promise<ApiOrgOverview>
     method: "PATCH",
     body: JSON.stringify({ name }),
   });
+}
+
+export async function fetchOrgDirectoryApi(): Promise<ApiOrgDirectoryItem[]> {
+  return apiFetch<ApiOrgDirectoryItem[]>("/org/list");
+}
+
+export async function createOrgApi(payload: {
+  code: string;
+  name: string;
+  admin_email?: string;
+  admin_full_name?: string;
+  admin_password?: string;
+}): Promise<ApiOrgDirectoryItem> {
+  return apiFetch<ApiOrgDirectoryItem>("/org", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteOrgApi(orgId: string): Promise<void> {
+  await apiFetch<void>(`/org/${orgId}`, { method: "DELETE" });
 }
 
 export async function fetchOrgUsersApi(): Promise<ApiOrgUser[]> {
@@ -100,6 +140,12 @@ export async function updateStudyApi(
   return apiFetch<ApiStudy>(`/studies/${studyId}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteStudyApi(studyId: string): Promise<ApiStudyDeleteReceipt> {
+  return apiFetch<ApiStudyDeleteReceipt>(`/studies/${studyId}`, {
+    method: "DELETE",
   });
 }
 

@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +12,12 @@ from app.auth.deps import (
     ensure_study_access,
     get_auth_context,
 )
+from app.cases.document_helpers import evict_preview_cache_prefix
+from app.cases.models import CaseWorkflowStatus, ScreeningCase
 from app.core.database import get_db
+from app.core.redis_client import get_redis
+from app.ingestion.events import cancel_case_key, mark_case_cancelled, sse_log_key
+from app.ingestion.storage import get_storage_service
 from app.projects.models import (
     CriteriaVersion,
     CriteriaVersionStatus,
@@ -25,6 +30,7 @@ from app.projects.schemas import (
     SiteOut,
     SiteUpdate,
     StudyCreate,
+    StudyDeleteReceiptOut,
     StudyOut,
     StudyUpdate,
 )
@@ -178,6 +184,83 @@ async def update_study(
         )
         await db.commit()
     return await _load_study_out(db, auth, study)
+
+
+@router.delete("/{study_id}", response_model=StudyDeleteReceiptOut)
+async def delete_study(
+    study_id: uuid.UUID,
+    auth: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> StudyDeleteReceiptOut:
+    """Permanently delete a study and purge all associated cases, storage objects, and versions."""
+    if not auth.user.is_org_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="仅机构管理员可删除试验项目",
+        )
+
+    study = (
+        await db.execute(
+            select(Study)
+            .where(Study.id == study_id, Study.org_id == auth.org.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if study is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="试验项目不存在")
+
+    study_code = study.code
+    study_name = study.name
+
+    case_ids = list(
+        (await db.execute(select(ScreeningCase.id).where(ScreeningCase.study_id == study.id)))
+        .scalars()
+        .all()
+    )
+    total_purged = 0
+    if case_ids:
+        await db.execute(
+            update(ScreeningCase)
+            .where(ScreeningCase.id.in_(case_ids))
+            .values(workflow_status=CaseWorkflowStatus.DELETING.value)
+        )
+        await db.commit()
+
+        storage = get_storage_service()
+        redis = get_redis()
+        for cid in case_ids:
+            await mark_case_cancelled(cid)
+            total_purged += await storage.delete_prefix(f"quarantine/{auth.org.id}/{cid}/")
+            total_purged += await storage.delete_prefix(f"cases/{auth.org.id}/{cid}/")
+            evict_preview_cache_prefix(f"cases/{auth.org.id}/{cid}/")
+            await redis.delete(sse_log_key(cid), cancel_case_key(cid))
+
+        # Delete cases first so cascaded assessment_runs do not hit criteria_versions RESTRICT FK
+        await db.execute(delete(ScreeningCase).where(ScreeningCase.study_id == study.id))
+
+    await db.execute(delete(Study).where(Study.id == study.id))
+    await record_audit_event(
+        db,
+        org_id=auth.org.id,
+        study_id=study.id,
+        actor_user_id=auth.user.id,
+        actor_name=auth.user.full_name,
+        actor_role=auth.primary_role_label(),
+        action_code="STUDY_DELETED",
+        action_label="删除试验项目",
+        target_label=study_code,
+        detail=(
+            f"永久删除试验项目「{study_name}」"
+            f"（同步清理受试者案例 {len(case_ids)} 例、对象存储 {total_purged} 个对象）"
+        ),
+    )
+    await db.commit()
+    return StudyDeleteReceiptOut(
+        study_id=study_id,
+        code=study_code,
+        deleted_cases=len(case_ids),
+        purged_storage_objects=total_purged,
+    )
 
 
 @router.post("/{study_id}/sites", response_model=SiteOut, status_code=status.HTTP_201_CREATED)
