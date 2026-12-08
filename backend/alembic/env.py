@@ -1,19 +1,16 @@
 import asyncio
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from app.audit import models as _audit_models  # noqa: F401
-from app.auth import models as _auth_models  # noqa: F401
-from app.cases import models as _cases_models  # noqa: F401
+from alembic import context
 from app.core.config import get_settings
 from app.core.database import Base
-from app.privacy import models as _privacy_models  # noqa: F401
-from app.projects import models as _projects_models  # noqa: F401
-from app.workflow_engine import models as _workflow_models  # noqa: F401
+from app.core.models_registry import register_all_models
+
+register_all_models()
 
 config = context.config
 

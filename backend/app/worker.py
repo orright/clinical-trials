@@ -4,8 +4,12 @@ from typing import Any
 from arq.connections import RedisSettings
 
 from app.core.config import get_settings
+from app.core.models_registry import register_all_models
 from app.ingestion.pipeline import process_document_ingestion
 from app.workflow_engine.orchestrator import execute_assessment_run
+
+# Ensure all ORM models (including organizations/users) are loaded in standalone ARQ worker
+register_all_models()
 
 
 async def ping_task(ctx: dict[str, Any]) -> str:
