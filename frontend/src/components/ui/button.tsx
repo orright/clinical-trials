@@ -1,0 +1,39 @@
+import type { ButtonHTMLAttributes } from "react";
+
+type ButtonVariant = "primary" | "secondary" | "ghost";
+type ButtonSize = "sm" | "md";
+
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+}
+
+const VARIANT_CLASSES: Record<ButtonVariant, string> = {
+  primary:
+    "bg-[var(--brand)] border-[var(--brand)] text-white hover:bg-[var(--brand-hover)]",
+  secondary:
+    "bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--ink-primary)] hover:bg-[var(--bg-toolbar)]",
+  ghost:
+    "bg-transparent border-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-toolbar)] hover:text-[var(--ink-primary)]",
+};
+
+const SIZE_CLASSES: Record<ButtonSize, string> = {
+  sm: "h-8 px-3 text-[12px]",
+  md: "h-[34px] px-3.5 text-[12px]",
+};
+
+export function Button({
+  variant = "secondary",
+  size = "sm",
+  className = "",
+  type = "button",
+  ...rest
+}: ButtonProps) {
+  return (
+    <button
+      type={type}
+      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-md)] border font-semibold transition-colors duration-[var(--dur-fast)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      {...rest}
+    />
+  );
+}

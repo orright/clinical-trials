@@ -1,0 +1,46 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+!/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+dist/
+build/
+*.egg-info/
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+.turbo/
+npm-debug.log*
+pnpm-debug.log*
+
+# Local data & patient material protection (never commit medical records)
+data/
+uploads/
+tmp/
+*.pdf
+*.jpg
+*.jpeg
+*.png
+!frontend/public/**/*.png
+!frontend/public/**/*.svg
+
+# OS & editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local design exploration & legacy workflow exports with personal bucket URLs
+.oil-ui/
+docs/临床入组审核专家-V2.1.yml

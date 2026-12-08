@@ -1,0 +1,560 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+
+import { AppShell } from "@/components/shell/app-shell";
+import { Button } from "@/components/ui/button";
+import {
+  createOrgUserApi,
+  fetchOrgOverviewApi,
+  fetchOrgUsersApi,
+  updateOrgProfileApi,
+  updateOrgUserApi,
+  type ApiOrgOverview,
+  type ApiOrgUser,
+} from "@/lib/api-admin";
+import { ApiError, getAuthSession } from "@/lib/api-client";
+
+export default function OrgManagementPage() {
+  const [authenticated, setAuthenticated] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [org, setOrg] = useState<ApiOrgOverview | null>(null);
+  const [users, setUsers] = useState<ApiOrgUser[]>([]);
+  const [canListUsers, setCanListUsers] = useState(true);
+  const [currentUserId, setCurrentUserId] = useState("");
+
+  const [editingOrgName, setEditingOrgName] = useState(false);
+  const [orgNameDraft, setOrgNameDraft] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newEmail, setNewEmail] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newIsAdmin, setNewIsAdmin] = useState(false);
+
+  const [resetTarget, setResetTarget] = useState<ApiOrgUser | null>(null);
+  const [resetPassword, setResetPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    const session = getAuthSession();
+    if (!session) {
+      setAuthenticated(false);
+      setLoading(false);
+      return;
+    }
+    setAuthenticated(true);
+    setCurrentUserId(session.user.id);
+    try {
+      const overview = await fetchOrgOverviewApi();
+      setOrg(overview);
+      setOrgNameDraft(overview.name);
+      try {
+        setUsers(await fetchOrgUsersApi());
+        setCanListUsers(true);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 403) {
+          setCanListUsers(false);
+          setUsers([]);
+        } else {
+          throw err;
+        }
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "加载机构信息失败");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const handleSaveOrgName = async () => {
+    if (!orgNameDraft.trim()) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const updated = await updateOrgProfileApi(orgNameDraft.trim());
+      setOrg(updated);
+      setEditingOrgName(false);
+      setNotice("已更新机构名称并写入审计日志");
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "更新机构名称失败");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCreateUser = async () => {
+    if (!newEmail.trim() || !newName.trim() || newPassword.length < 8) {
+      setErrorMsg("请填写有效邮箱、姓名与不少于 8 位的初始密码");
+      return;
+    }
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await createOrgUserApi({
+        email: newEmail.trim(),
+        full_name: newName.trim(),
+        password: newPassword,
+        is_org_admin: newIsAdmin,
+      });
+      setCreateOpen(false);
+      setNewEmail("");
+      setNewName("");
+      setNewPassword("");
+      setNewIsAdmin(false);
+      await loadData();
+      setNotice("已创建新机构成员账号，可前往「项目管理」分配试验/中心权限");
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "新增成员失败");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleToggleActive = async (u: ApiOrgUser) => {
+    setErrorMsg(null);
+    try {
+      await updateOrgUserApi(u.id, { is_active: !u.is_active });
+      await loadData();
+      setNotice(`已${u.is_active ? "停用" : "启用"}成员账号 ${u.email}`);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "更新成员状态失败");
+    }
+  };
+
+  const handleToggleAdmin = async (u: ApiOrgUser) => {
+    setErrorMsg(null);
+    try {
+      await updateOrgUserApi(u.id, { is_org_admin: !u.is_org_admin });
+      await loadData();
+      setNotice(`已更新 ${u.full_name} 的机构管理员权限`);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "更新管理员角色失败");
+    }
+  };
+
+  const handleUnlock = async (u: ApiOrgUser) => {
+    setErrorMsg(null);
+    try {
+      await updateOrgUserApi(u.id, { unlock_account: true });
+      await loadData();
+      setNotice(`已解除 ${u.email} 的登录锁定`);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "解除锁定失败");
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (!resetTarget || resetPassword.length < 8) {
+      setErrorMsg("新密码不少于 8 位");
+      return;
+    }
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await updateOrgUserApi(resetTarget.id, { new_password: resetPassword });
+      setResetTarget(null);
+      setResetPassword("");
+      setNotice(`已重置 ${resetTarget.email} 的登录密码并吊销旧会话`);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "重置密码失败");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <AppShell
+      fullHeight
+      topBar={
+        <>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-[15px] font-bold text-[var(--ink-primary)]">机构与成员管理</h1>
+            {org && (
+              <>
+                <span className="text-[var(--border-strong)]">/</span>
+                <span className="font-mono-num text-[13px] font-semibold text-[var(--ink-secondary)]">
+                  {org.code} · {org.name}
+                </span>
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Link href="/studies">
+              <Button variant="secondary" size="sm">
+                前往项目管理 →
+              </Button>
+            </Link>
+            {org?.can_manage_org && (
+              <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+                + 新增机构成员
+              </Button>
+            )}
+          </div>
+        </>
+      }
+    >
+      {loading ? (
+        <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
+          正在加载机构数据…
+        </div>
+      ) : !authenticated ? (
+        <div className="flex h-full flex-col items-center justify-center gap-3 text-[13px]">
+          <div className="text-[var(--ink-secondary)]">请先登录后管理机构与成员账号</div>
+          <Link href="/login">
+            <Button variant="primary" size="sm">
+              前往登录
+            </Button>
+          </Link>
+        </div>
+      ) : (
+        <div className="h-full overflow-y-auto bg-[var(--bg-canvas)] p-6">
+          <div className="mx-auto max-w-[1120px] space-y-5">
+            {(notice || errorMsg) && (
+              <div
+                className={`flex items-center justify-between rounded-[var(--radius-md)] px-4 py-2.5 text-[12.5px] font-semibold ${
+                  errorMsg
+                    ? "bg-[var(--fail-bg)] text-[var(--fail-ink)]"
+                    : "bg-[var(--pass-bg)] text-[var(--pass-ink)]"
+                }`}
+              >
+                <span>{errorMsg || notice}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotice(null);
+                    setErrorMsg(null);
+                  }}
+                  className="cursor-pointer underline"
+                >
+                  关闭
+                </button>
+              </div>
+            )}
+
+            {/* Organization Profile Card */}
+            {org && (
+              <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-card)]">
+                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
+                  <div>
+                    <div className="text-[11.5px] font-semibold text-[var(--ink-muted)]">
+                      当前所属机构（Org 级租户硬隔离）
+                    </div>
+                    {editingOrgName ? (
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={orgNameDraft}
+                          onChange={(e) => setOrgNameDraft(e.target.value)}
+                          className="h-8 w-[320px] rounded border border-[var(--border-strong)] px-2.5 text-[14px]"
+                        />
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={submitting}
+                          onClick={() => void handleSaveOrgName()}
+                        >
+                          保存
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setEditingOrgName(false);
+                            setOrgNameDraft(org.name);
+                          }}
+                        >
+                          取消
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="mt-1 flex items-center gap-2.5">
+                        <h2 className="text-[18px] font-bold text-[var(--ink-primary)]">
+                          {org.name}
+                        </h2>
+                        <span className="font-mono-num rounded bg-[var(--bg-toolbar)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--ink-secondary)]">
+                          {org.code}
+                        </span>
+                        {org.can_manage_org && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingOrgName(true)}
+                            className="cursor-pointer text-[12px] font-semibold text-[var(--brand)] hover:underline"
+                          >
+                            修改名称
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="font-mono-num text-[12px] text-[var(--ink-muted)]">
+                    创建日期：{org.created_at.slice(0, 10)}
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {[
+                    ["机构成员数", `${org.user_count} 人`],
+                    ["试验项目数", `${org.study_count} 项`],
+                    ["参研中心数", `${org.site_count} 个`],
+                    ["在管受试者案例", `${org.case_count} 例`],
+                  ].map(([label, val]) => (
+                    <div
+                      key={label}
+                      className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-toolbar)]/70 px-4 py-3"
+                    >
+                      <div className="text-[11.5px] text-[var(--ink-muted)]">{label}</div>
+                      <div className="font-mono-num mt-1 text-[18px] font-bold text-[var(--ink-primary)]">
+                        {val}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Create User Inline Panel */}
+            {createOpen && (
+              <section className="rounded-[var(--radius-lg)] border border-[var(--brand)]/35 bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-card)]">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[14px] font-bold text-[var(--ink-primary)]">
+                    新增机构成员账号
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setCreateOpen(false)}
+                    className="cursor-pointer text-[12px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  >
+                    取消
+                  </button>
+                </div>
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <label className="text-[12px]">
+                    <span className="text-[var(--ink-secondary)]">成员姓名 *</span>
+                    <input
+                      type="text"
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      placeholder="例如：王明"
+                      className="mt-1 h-9 w-full rounded border border-[var(--border-strong)] px-3"
+                    />
+                  </label>
+                  <label className="text-[12px]">
+                    <span className="text-[var(--ink-secondary)]">登录邮箱 *</span>
+                    <input
+                      type="email"
+                      value={newEmail}
+                      onChange={(e) => setNewEmail(e.target.value)}
+                      placeholder="例如：wangming@huadong-ped.org"
+                      className="mt-1 h-9 w-full rounded border border-[var(--border-strong)] px-3"
+                    />
+                  </label>
+                  <label className="text-[12px]">
+                    <span className="text-[var(--ink-secondary)]">初始密码（≥ 8 位）*</span>
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="请输入初始登录密码"
+                      className="mt-1 h-9 w-full rounded border border-[var(--border-strong)] px-3"
+                    />
+                  </label>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--ink-primary)]">
+                    <input
+                      type="checkbox"
+                      checked={newIsAdmin}
+                      onChange={(e) => setNewIsAdmin(e.target.checked)}
+                    />
+                    <span>授予机构管理员身份（可创建项目、管理账号与分配授权）</span>
+                  </label>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={submitting}
+                    onClick={() => void handleCreateUser()}
+                  >
+                    {submitting ? "创建中…" : "确认创建成员"}
+                  </Button>
+                </div>
+              </section>
+            )}
+
+            {/* Reset Password Inline Panel */}
+            {resetTarget && (
+              <section className="rounded-[var(--radius-lg)] border border-[var(--warn-border)] bg-[var(--warn-bg)] p-4 text-[12.5px]">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="font-semibold text-[var(--warn-ink)]">
+                    重置密码：{resetTarget.full_name}（{resetTarget.email}）
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      value={resetPassword}
+                      onChange={(e) => setResetPassword(e.target.value)}
+                      placeholder="输入新密码（≥ 8 位）"
+                      className="h-8 w-[200px] rounded border border-[var(--border-strong)] bg-white px-2.5 text-[12px]"
+                    />
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={submitting}
+                      onClick={() => void handleResetPassword()}
+                    >
+                      确认重置
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setResetTarget(null);
+                        setResetPassword("");
+                      }}
+                    >
+                      取消
+                    </Button>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* Organization Member Table */}
+            <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+              <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
+                <h3 className="text-[14px] font-bold text-[var(--ink-primary)]">
+                  机构成员目录（{users.length}）
+                </h3>
+                <span className="text-[11.5px] text-[var(--ink-muted)]">
+                  项目/中心级角色（PM/CRA/CRC/Auditor）及原件查看权限请在「项目管理」中按试验分配
+                </span>
+              </div>
+
+              {!canListUsers ? (
+                <div className="p-8 text-center text-[13px] text-[var(--ink-muted)]">
+                  当前角色无机构成员目录管理权限，如需新增成员或调整授权请联系机构管理员。
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-[12.5px]">
+                    <thead>
+                      <tr className="border-b border-[var(--border)] bg-[var(--bg-toolbar)] text-[var(--ink-muted)]">
+                        <th className="px-4 py-2.5 font-semibold">姓名</th>
+                        <th className="px-4 py-2.5 font-semibold">登录邮箱</th>
+                        <th className="px-4 py-2.5 font-semibold">机构身份</th>
+                        <th className="px-4 py-2.5 font-semibold">项目授权数</th>
+                        <th className="px-4 py-2.5 font-semibold">账号状态</th>
+                        <th className="px-4 py-2.5 text-right font-semibold">管理操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                      {users.map((u) => {
+                        const isSelf = u.id === currentUserId;
+                        const isLocked =
+                          u.locked_until !== null && new Date(u.locked_until) > new Date();
+                        return (
+                          <tr key={u.id} className="hover:bg-[var(--bg-toolbar)]/40">
+                            <td className="px-4 py-2.5 font-semibold text-[var(--ink-primary)]">
+                              {u.full_name}
+                              {isSelf && (
+                                <span className="ml-1.5 rounded bg-[var(--brand-soft)] px-1.5 py-0.5 text-[10.5px] text-[var(--brand)]">
+                                  当前登录
+                                </span>
+                              )}
+                            </td>
+                            <td className="font-mono-num px-4 py-2.5 text-[var(--ink-secondary)]">
+                              {u.email}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              {u.is_org_admin ? (
+                                <span className="rounded bg-[var(--brand-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--brand)]">
+                                  机构管理员
+                                </span>
+                              ) : (
+                                <span className="rounded bg-[var(--bg-toolbar)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)]">
+                                  机构成员
+                                </span>
+                              )}
+                            </td>
+                            <td className="font-mono-num px-4 py-2.5 text-[var(--ink-secondary)]">
+                              {u.membership_count} 项
+                            </td>
+                            <td className="px-4 py-2.5">
+                              {!u.is_active ? (
+                                <span className="rounded bg-[var(--fail-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--fail-ink)]">
+                                  已停用
+                                </span>
+                              ) : isLocked ? (
+                                <span className="rounded bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--warn-ink)]">
+                                  已锁定
+                                </span>
+                              ) : (
+                                <span className="rounded bg-[var(--pass-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--pass-ink)]">
+                                  正常
+                                </span>
+                              )}
+                            </td>
+                            <td className="space-x-2.5 px-4 py-2.5 text-right text-[12px]">
+                              {org?.can_manage_org && (
+                                <>
+                                  {!isSelf && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleToggleAdmin(u)}
+                                      className="cursor-pointer font-medium text-[var(--brand)] hover:underline"
+                                    >
+                                      {u.is_org_admin ? "撤销管理员" : "设为管理员"}
+                                    </button>
+                                  )}
+                                  {isLocked && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleUnlock(u)}
+                                      className="cursor-pointer font-medium text-[var(--warn-ink)] hover:underline"
+                                    >
+                                      解锁
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setResetTarget(u)}
+                                    className="cursor-pointer font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
+                                  >
+                                    重置密码
+                                  </button>
+                                  {!isSelf && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleToggleActive(u)}
+                                      className={`cursor-pointer font-medium hover:underline ${
+                                        u.is_active
+                                          ? "text-[var(--fail-ink)]"
+                                          : "text-[var(--pass-ink)]"
+                                      }`}
+                                    >
+                                      {u.is_active ? "停用" : "启用"}
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}

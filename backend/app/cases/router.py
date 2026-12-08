@@ -1,0 +1,381 @@
+import asyncio
+import json
+import uuid
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.audit.service import record_audit_event
+from app.auth.deps import AuthContext, ensure_site_access, ensure_study_access, get_auth_context
+from app.cases.document_helpers import evict_preview_cache_prefix
+from app.cases.models import (
+    CaseDocument,
+    CaseWorkflowStatus,
+    DocumentParseStatus,
+    ScreeningCase,
+)
+from app.cases.schemas import (
+    CaseCreateRequest,
+    CaseDeleteRequest,
+    CaseDetailOut,
+    CasePurgeReceiptOut,
+    CaseSummaryOut,
+    DocumentOut,
+)
+from app.core.database import get_db
+from app.core.redis_client import get_redis
+from app.ingestion.events import (
+    cancel_case_key,
+    mark_case_cancelled,
+    sse_channel,
+    sse_log_key,
+)
+from app.ingestion.storage import get_storage_service
+from app.projects.models import Site, StudyRole
+
+router = APIRouter(tags=["cases"])
+
+_CASE_WRITE_ROLES = {StudyRole.ADMIN, StudyRole.PM, StudyRole.CRA, StudyRole.CRC}
+
+
+def _to_doc_out(doc: CaseDocument) -> DocumentOut:
+    return DocumentOut(
+        id=doc.id,
+        case_id=doc.case_id,
+        original_filename=doc.original_filename,
+        mime_type=doc.mime_type,
+        detected_extension=doc.detected_extension,
+        file_size_bytes=doc.file_size_bytes,
+        sha256_hash=doc.sha256_hash,
+        page_count=doc.page_count,
+        valid_page_count=doc.valid_page_count,
+        filtered_page_count=doc.filtered_page_count,
+        parse_status=doc.parse_status,
+        parse_provider=doc.parse_provider,
+        error_message=doc.error_message,
+        document_category=doc.document_category,
+        created_at=doc.created_at,
+        updated_at=doc.updated_at,
+    )
+
+
+async def _build_case_summary(
+    db: AsyncSession,
+    case: ScreeningCase,
+    site_map: dict[uuid.UUID, Site],
+) -> tuple[CaseSummaryOut, list[CaseDocument]]:
+    docs = list(
+        (
+            await db.execute(
+                select(CaseDocument)
+                .where(CaseDocument.case_id == case.id)
+                .order_by(CaseDocument.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    site = site_map.get(case.site_id) or await db.get(Site, case.site_id)
+    summary = CaseSummaryOut(
+        id=case.id,
+        study_id=case.study_id,
+        site_id=case.site_id,
+        site_code=site.code if site else "",
+        site_name=site.name if site else "",
+        screening_id=case.screening_id,
+        screening_date=case.screening_date,
+        icf_date=case.icf_date,
+        planned_dosing_date=case.planned_dosing_date,
+        workflow_status=case.workflow_status,
+        version=case.version,
+        derived_sex=case.derived_sex,
+        derived_age_label=case.derived_age_label,
+        identity_alert_level=case.identity_alert_level,
+        identity_discrepancies=list(case.identity_discrepancies_jsonb or []),
+        active_run_id=case.active_run_id,
+        document_count=len(docs),
+        total_pages=sum(d.page_count for d in docs),
+        valid_pages=sum(d.valid_page_count for d in docs),
+        filtered_pages=sum(d.filtered_page_count for d in docs),
+        parsing_documents=sum(
+            1
+            for d in docs
+            if d.parse_status
+            in {
+                DocumentParseStatus.UPLOADING.value,
+                DocumentParseStatus.VERIFYING.value,
+                DocumentParseStatus.PARSING.value,
+            }
+        ),
+        created_at=case.created_at,
+        updated_at=case.updated_at,
+    )
+    return summary, docs
+
+
+@router.get("/studies/{study_id}/cases", response_model=list[CaseSummaryOut])
+async def list_study_cases(
+    study_id: uuid.UUID,
+    auth: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> list[CaseSummaryOut]:
+    study = await ensure_study_access(db, auth, study_id)
+    stmt = select(ScreeningCase).where(
+        ScreeningCase.org_id == auth.org.id,
+        ScreeningCase.study_id == study.id,
+        ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
+    )
+    authorized_sites = auth.authorized_site_ids(study.id)
+    if authorized_sites is not None:
+        if not authorized_sites:
+            return []
+        stmt = stmt.where(ScreeningCase.site_id.in_(authorized_sites))
+
+    cases = list((await db.execute(stmt.order_by(ScreeningCase.created_at.desc()))).scalars().all())
+    sites = list((await db.execute(select(Site).where(Site.study_id == study.id))).scalars().all())
+    site_map = {s.id: s for s in sites}
+    return [(await _build_case_summary(db, c, site_map))[0] for c in cases]
+
+
+@router.post(
+    "/studies/{study_id}/sites/{site_id}/cases",
+    response_model=CaseDetailOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_screening_case(
+    study_id: uuid.UUID,
+    site_id: uuid.UUID,
+    payload: CaseCreateRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> CaseDetailOut:
+    study, site = await ensure_site_access(
+        db, auth, study_id, site_id, allowed_roles=_CASE_WRITE_ROLES
+    )
+    case = ScreeningCase(
+        org_id=auth.org.id,
+        study_id=study.id,
+        site_id=site.id,
+        screening_id=payload.screening_id.upper(),
+        screening_date=payload.screening_date,
+        icf_date=payload.icf_date,
+        planned_dosing_date=payload.planned_dosing_date,
+        workflow_status=CaseWorkflowStatus.OPEN.value,
+        created_by=auth.user.id,
+    )
+    db.add(case)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"筛选号 {case.screening_id} 在该研究中心已存在",
+        ) from exc
+
+    await record_audit_event(
+        db,
+        org_id=auth.org.id,
+        study_id=study.id,
+        site_id=site.id,
+        actor_user_id=auth.user.id,
+        actor_name=auth.user.full_name,
+        actor_role=auth.primary_role_label(),
+        action_code="CASE_CREATED",
+        action_label="新建受试者筛查档案",
+        target_label=f"{site.code} · {case.screening_id}",
+        detail=f"按筛选号建档（筛选基准日 {case.screening_date.isoformat()}）",
+    )
+    await db.commit()
+    summary, docs = await _build_case_summary(db, case, {site.id: site})
+    return CaseDetailOut(**summary.model_dump(), documents=[_to_doc_out(d) for d in docs])
+
+
+@router.get("/cases/by-screening/{screening_id}", response_model=CaseDetailOut)
+async def resolve_case_by_screening_id(
+    screening_id: str,
+    auth: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> CaseDetailOut:
+    case = (
+        await db.execute(
+            select(ScreeningCase)
+            .where(
+                ScreeningCase.org_id == auth.org.id,
+                ScreeningCase.screening_id == screening_id.strip().upper(),
+                ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
+            )
+            .order_by(ScreeningCase.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if case is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
+    _, site = await ensure_site_access(db, auth, case.study_id, case.site_id)
+    summary, docs = await _build_case_summary(db, case, {site.id: site})
+    return CaseDetailOut(**summary.model_dump(), documents=[_to_doc_out(d) for d in docs])
+
+
+@router.get("/cases/{case_id}", response_model=CaseDetailOut)
+async def get_case_detail(
+    case_id: uuid.UUID,
+    auth: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> CaseDetailOut:
+    case = await db.get(ScreeningCase, case_id)
+    if (
+        case is None
+        or case.org_id != auth.org.id
+        or case.workflow_status == CaseWorkflowStatus.DELETING.value
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
+    _, site = await ensure_site_access(db, auth, case.study_id, case.site_id)
+    summary, docs = await _build_case_summary(db, case, {site.id: site})
+    return CaseDetailOut(**summary.model_dump(), documents=[_to_doc_out(d) for d in docs])
+
+
+@router.delete("/cases/{case_id}", response_model=CasePurgeReceiptOut)
+async def purge_screening_case(
+    case_id: uuid.UUID,
+    payload: CaseDeleteRequest | None = None,
+    auth: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> CasePurgeReceiptOut:
+    """Two-phase physical purge: tombstone -> cancel workers -> wipe S3 & Redis -> delete DB."""
+    case = (
+        await db.execute(
+            select(ScreeningCase)
+            .where(ScreeningCase.id == case_id, ScreeningCase.org_id == auth.org.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if case is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
+
+    study, site = await ensure_site_access(
+        db, auth, case.study_id, case.site_id, allowed_roles=_CASE_WRITE_ROLES
+    )
+    screening_id = case.screening_id
+    reason = payload.reason.strip() if payload and payload.reason else "授权成员发起两阶段彻底删除"
+
+    # Phase 1: Tombstone state + Redis cancellation fence (stops in-flight workers writing back)
+    case.workflow_status = CaseWorkflowStatus.DELETING.value
+    case.version += 1
+    await db.commit()
+    await mark_case_cancelled(case_id)
+
+    # Phase 2: Physically wipe quarantine & verified S3 objects + Redis keys + DB rows
+    storage = get_storage_service()
+    purged_quarantine = await storage.delete_prefix(f"quarantine/{auth.org.id}/{case_id}/")
+    purged_verified = await storage.delete_prefix(f"cases/{auth.org.id}/{case_id}/")
+    evict_preview_cache_prefix(f"cases/{auth.org.id}/{case_id}/")
+    total_purged = purged_quarantine + purged_verified
+
+    redis = get_redis()
+    await redis.delete(sse_log_key(case_id), cancel_case_key(case_id))
+
+    await db.execute(delete(ScreeningCase).where(ScreeningCase.id == case_id))
+    await record_audit_event(
+        db,
+        org_id=auth.org.id,
+        study_id=study.id,
+        site_id=site.id,
+        actor_user_id=auth.user.id,
+        actor_name=auth.user.full_name,
+        actor_role=auth.primary_role_label(),
+        action_code="CASE_PURGED",
+        action_label="两阶段彻底删除案例",
+        target_label=f"{site.code} · {screening_id}",
+        detail=f"{reason}（已清零对象存储 {total_purged} 个对象及加密脱敏映射，零 PHI 残留）",
+    )
+    await db.commit()
+
+    return CasePurgeReceiptOut(
+        case_id=case_id,
+        screening_id=screening_id,
+        purged_storage_objects=total_purged,
+    )
+
+
+@router.get("/cases/{case_id}/events")
+async def stream_case_events(
+    case_id: uuid.UUID,
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    auth: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> StreamingResponse:
+    """Authenticated SSE stream (Authorization Bearer header only; zero query JWT)."""
+    case = await db.get(ScreeningCase, case_id)
+    if (
+        case is None
+        or case.org_id != auth.org.id
+        or case.workflow_status == CaseWorkflowStatus.DELETING.value
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
+    await ensure_site_access(db, auth, case.study_id, case.site_id)
+
+    async def event_generator() -> AsyncIterator[str]:
+        redis = get_redis()
+        # 1. Replay buffered events after Last-Event-ID for resilient reconnect
+        history = await redis.lrange(sse_log_key(case_id), 0, -1)  # type: ignore[misc]
+        seen_marker = last_event_id is None
+        for raw in history:
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                continue
+            ev_id = str(parsed.get("id", ""))
+            if not seen_marker:
+                if ev_id == last_event_id:
+                    seen_marker = True
+                continue
+            yield (
+                f"id: {ev_id}\n"
+                f"event: {parsed.get('event', 'message')}\n"
+                f"data: {json.dumps(parsed.get('data', {}), ensure_ascii=False)}\n\n"
+            )
+
+        # 2. Emit initial connected frame so client confirms stream open in < 1s
+        conn_payload = json.dumps({"case_id": str(case_id), "ts": datetime.now(UTC).isoformat()})
+        yield f"event: connected\ndata: {conn_payload}\n\n"
+
+        # 3. Subscribe to Redis Pub/Sub with 20s heartbeat comments
+        pubsub = redis.pubsub()
+        await pubsub.subscribe(sse_channel(case_id))
+        try:
+            while True:
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=20.0)
+                if msg is None:
+                    yield ": heartbeat\n\n"
+                    await asyncio.sleep(0.05)
+                    continue
+                raw_data = msg.get("data")
+                if not isinstance(raw_data, str):
+                    continue
+                try:
+                    parsed = json.loads(raw_data)
+                except Exception:
+                    continue
+                yield (
+                    f"id: {parsed.get('id', '')}\n"
+                    f"event: {parsed.get('event', 'message')}\n"
+                    f"data: {json.dumps(parsed.get('data', {}), ensure_ascii=False)}\n\n"
+                )
+        finally:
+            await pubsub.unsubscribe(sse_channel(case_id))
+            await pubsub.close()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
