@@ -1,31 +1,28 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
 import { DownloadIcon } from "@/components/ui/icons";
 import {
+  ApiError,
   downloadAuditCsvApi,
   fetchAuditLogsApi,
   getAuthSession,
   type ApiAuditLog,
 } from "@/lib/api-client";
-import {
-  getAllAuditLogs,
-  triggerTextDownload,
-  useWorkspaceState,
-} from "@/lib/clinical-store";
 
-interface DisplayAuditRow {
-  id: string;
-  timestamp: string;
-  actor: string;
-  role: string;
-  actionLabel: string;
-  target: string;
-  detail: string;
+function downloadCsvFile(filename: string, content: string): void {
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
 }
 
 function formatIsoStamp(iso: string): string {
@@ -36,90 +33,47 @@ function formatIsoStamp(iso: string): string {
 }
 
 export default function AuditPage() {
-  const { state } = useWorkspaceState();
-  const localLogs = getAllAuditLogs(state);
-
   const [keyword, setKeyword] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
-  const [remoteLogs, setRemoteLogs] = useState<ApiAuditLog[] | null>(null);
-  const [connected, setConnected] = useState(false);
+  const [logs, setLogs] = useState<ApiAuditLog[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadRemote = useCallback(async (kw: string, role: string) => {
     const session = getAuthSession();
     if (!session) {
-      setConnected(false);
-      setRemoteLogs(null);
+      setLogs([]);
+      setLoading(false);
       return;
     }
+    setLoading(true);
+    setErrorMsg(null);
     try {
       const rows = await fetchAuditLogsApi({ keyword: kw, role });
-      setRemoteLogs(rows);
-      setConnected(true);
-    } catch {
-      setConnected(false);
-      setRemoteLogs(null);
+      setLogs(rows);
+    } catch (err) {
+      setLogs([]);
+      setErrorMsg(err instanceof ApiError ? err.message : "加载审计日志失败");
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadRemote(keyword, roleFilter);
+    const onAuth = () => void loadRemote(keyword, roleFilter);
+    window.addEventListener("cra-auth-changed", onAuth);
+    return () => window.removeEventListener("cra-auth-changed", onAuth);
   }, [keyword, roleFilter, loadRemote]);
 
-  const displayRows: DisplayAuditRow[] =
-    connected && remoteLogs !== null
-      ? remoteLogs.map((row) => ({
-          id: row.event_code,
-          timestamp: formatIsoStamp(row.created_at),
-          actor: row.actor_name,
-          role: row.actor_role,
-          actionLabel: row.action_label,
-          target: row.target_label,
-          detail: row.detail,
-        }))
-      : localLogs
-          .filter((log) => {
-            const matchesRole = roleFilter === "all" || log.role === roleFilter;
-            const q = keyword.trim().toLowerCase();
-            const matchesQuery =
-              !q ||
-              log.id.toLowerCase().includes(q) ||
-              log.target.toLowerCase().includes(q) ||
-              log.actionLabel.toLowerCase().includes(q) ||
-              log.detail.toLowerCase().includes(q) ||
-              log.actor.toLowerCase().includes(q);
-            return matchesRole && matchesQuery;
-          })
-          .map((log) => ({
-            id: log.id,
-            timestamp: log.timestamp,
-            actor: log.actor,
-            role: log.role,
-            actionLabel: log.actionLabel,
-            target: log.target,
-            detail: log.detail,
-          }));
-
   const handleExportCsv = async () => {
-    if (connected) {
-      try {
-        const csvText = await downloadAuditCsvApi({ keyword, role: roleFilter });
-        triggerTextDownload("CRA-ssistant-审计日志.csv", csvText, "text/csv;charset=utf-8");
-        return;
-      } catch {
-        // Fallback to local export below
-      }
+    setErrorMsg(null);
+    try {
+      const csvText = await downloadAuditCsvApi({ keyword, role: roleFilter });
+      downloadCsvFile("CRA-ssistant-审计日志.csv", csvText);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "导出审计 CSV 失败");
     }
-    const header = "事件编号,时间戳,操作人,角色,业务事件,目标对象,合规摘要";
-    const body = displayRows.map((l) =>
-      [l.id, l.timestamp, l.actor, l.role, l.actionLabel, l.target, l.detail]
-        .map((v) => `"${v.replace(/"/g, '""')}"`)
-        .join(","),
-    );
-    triggerTextDownload(
-      "CRA-ssistant-审计日志.csv",
-      `\uFEFF${[header, ...body].join("\n")}`,
-      "text/csv;charset=utf-8",
-    );
   };
 
   return (
@@ -134,14 +88,6 @@ export default function AuditPage() {
             </span>
           </div>
           <div className="flex items-center gap-3">
-            {!connected && (
-              <Link
-                href="/login"
-                className="text-[12px] font-semibold text-[var(--brand)] hover:underline"
-              >
-                登录查看实时数据库流水
-              </Link>
-            )}
             <span className="hidden text-[12px] text-[var(--ink-secondary)] lg:inline">
               文档解析与推理均经零留存合规通道
             </span>
@@ -154,6 +100,12 @@ export default function AuditPage() {
       }
     >
       <div className="flex h-full flex-col gap-4 overflow-y-auto p-5">
+        {errorMsg && (
+          <div className="rounded-[var(--radius-md)] bg-[var(--fail-bg)] px-4 py-2 text-[12px] font-semibold text-[var(--fail-ink)]">
+            {errorMsg}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-3 border-b border-[var(--border)] pb-3.5 md:grid-cols-3 md:divide-x md:divide-[var(--border)]">
           <div className="md:pr-5">
             <div className="text-[12px] text-[var(--ink-muted)]">患者隐私脱敏保护</div>
@@ -172,11 +124,9 @@ export default function AuditPage() {
             </div>
           </div>
           <div className="md:pl-5">
-            <div className="text-[12px] text-[var(--ink-muted)]">
-              {connected ? "数据库只追加记录" : "当前留痕记录"}
-            </div>
+            <div className="text-[12px] text-[var(--ink-muted)]">数据库只追加记录</div>
             <div className="font-mono-num mt-0.5 text-[18px] font-bold text-[var(--ink-primary)]">
-              {displayRows.length} 条记录
+              {logs.length} 条记录
             </div>
             <div className="mt-0.5 text-[12px] text-[var(--ink-secondary)]">
               实时记录标准发布、上传校验、AI 初筛、人工改判与报告导出
@@ -208,7 +158,7 @@ export default function AuditPage() {
             </select>
           </div>
           <span className="text-[12px] text-[var(--ink-muted)]">
-            命中 {displayRows.length} 条不可篡改事件
+            命中 {logs.length} 条不可篡改事件
           </span>
         </div>
 
@@ -225,27 +175,43 @@ export default function AuditPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)] text-[12px]">
-              {displayRows.map((log) => (
-                <tr key={log.id} className="hover:bg-[var(--bg-toolbar)]">
-                  <td className="font-mono-num whitespace-nowrap px-4 py-3 font-bold text-[var(--ink-primary)]">
-                    {log.id}
+              {loading ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-[var(--ink-muted)]">
+                    正在加载审计日志…
                   </td>
-                  <td className="font-mono-num whitespace-nowrap px-4 py-3 text-[var(--ink-secondary)]">
-                    {log.timestamp}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3">
-                    <span className="font-semibold text-[var(--ink-primary)]">{log.actor}</span>{" "}
-                    <span className="text-[var(--ink-muted)]">· {log.role}</span>
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 font-semibold text-[var(--brand)]">
-                    {log.actionLabel}
-                  </td>
-                  <td className="font-mono-num whitespace-nowrap px-4 py-3 text-[var(--ink-primary)]">
-                    {log.target}
-                  </td>
-                  <td className="px-4 py-3 text-[var(--ink-secondary)]">{log.detail}</td>
                 </tr>
-              ))}
+              ) : logs.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-[var(--ink-muted)]">
+                    暂无符合条件的审计日志记录
+                  </td>
+                </tr>
+              ) : (
+                logs.map((row) => (
+                  <tr key={row.id} className="hover:bg-[var(--bg-toolbar)]">
+                    <td className="font-mono-num whitespace-nowrap px-4 py-3 font-bold text-[var(--ink-primary)]">
+                      {row.event_code}
+                    </td>
+                    <td className="font-mono-num whitespace-nowrap px-4 py-3 text-[var(--ink-secondary)]">
+                      {formatIsoStamp(row.created_at)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <span className="font-semibold text-[var(--ink-primary)]">
+                        {row.actor_name}
+                      </span>{" "}
+                      <span className="text-[var(--ink-muted)]">· {row.actor_role}</span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 font-semibold text-[var(--brand)]">
+                      {row.action_label}
+                    </td>
+                    <td className="font-mono-num whitespace-nowrap px-4 py-3 text-[var(--ink-primary)]">
+                      {row.target_label}
+                    </td>
+                    <td className="px-4 py-3 text-[var(--ink-secondary)]">{row.detail}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
 

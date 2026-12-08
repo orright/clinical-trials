@@ -59,27 +59,33 @@ function ReportsCenterInner() {
   );
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session) {
-      setAuthenticated(false);
-      setLoading(false);
-      return;
-    }
-    setAuthenticated(true);
-    void (async () => {
-      try {
-        const list = await fetchStudiesApi();
-        setStudies(list);
-        if (list[0]) {
-          setSelectedStudyId(list[0].id);
-          await loadArchiveForStudy(list[0].id);
-        }
-      } catch (err) {
-        setErrorMsg(err instanceof ApiError ? err.message : "加载报告列表失败");
-      } finally {
+    const load = () => {
+      const session = getAuthSession();
+      if (!session) {
+        setAuthenticated(false);
         setLoading(false);
+        return;
       }
-    })();
+      setAuthenticated(true);
+      setLoading(true);
+      void (async () => {
+        try {
+          const list = await fetchStudiesApi();
+          setStudies(list);
+          if (list[0]) {
+            setSelectedStudyId(list[0].id);
+            await loadArchiveForStudy(list[0].id);
+          }
+        } catch (err) {
+          setErrorMsg(err instanceof ApiError ? err.message : "加载报告列表失败");
+        } finally {
+          setLoading(false);
+        }
+      })();
+    };
+    load();
+    window.addEventListener("cra-auth-changed", load);
+    return () => window.removeEventListener("cra-auth-changed", load);
   }, [loadArchiveForStudy]);
 
   useEffect(() => {

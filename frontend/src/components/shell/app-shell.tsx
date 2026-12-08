@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import {
@@ -12,7 +12,13 @@ import {
   SettingsIcon,
   StudyIcon,
 } from "@/components/ui/icons";
-import { getAuthSession, type ApiUserProfile } from "@/lib/api-client";
+import {
+  getAuthSession,
+  isAccessTokenFresh,
+  logoutApi,
+  tryRefreshSession,
+  type ApiUserProfile,
+} from "@/lib/api-client";
 
 interface NavItem {
   href: string;
@@ -37,19 +43,74 @@ interface AppShellProps {
 
 export function AppShell({ topBar, children, fullHeight = false }: AppShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
+  const [authState, setAuthState] = useState<"checking" | "authenticated" | "unauthenticated">(
+    "checking",
+  );
   const [user, setUser] = useState<ApiUserProfile | null>(null);
 
   useEffect(() => {
-    const sync = () => setUser(getAuthSession()?.user ?? null);
-    sync();
-    window.addEventListener("cra-auth-changed", sync);
-    return () => window.removeEventListener("cra-auth-changed", sync);
-  }, []);
+    let active = true;
 
-  const avatarChar = user?.full_name?.slice(0, 1) || "林";
-  const avatarTitle = user
-    ? `${user.full_name} · ${user.role_label}（${user.org_name}）`
-    : "林清 · CRA（华东儿童医学中心）";
+    const redirectToLogin = () => {
+      if (!active) return;
+      setUser(null);
+      setAuthState("unauthenticated");
+      const target = pathname && pathname !== "/login" ? pathname : "/cases";
+      router.replace(`/login?next=${encodeURIComponent(target)}`);
+    };
+
+    const verifySession = async () => {
+      const existing = getAuthSession();
+      if (existing?.accessToken && isAccessTokenFresh(existing.accessToken)) {
+        if (!active) return;
+        setUser(existing.user);
+        setAuthState("authenticated");
+        return;
+      }
+      const refreshed = await tryRefreshSession();
+      if (!active) return;
+      if (refreshed?.accessToken && isAccessTokenFresh(refreshed.accessToken)) {
+        setUser(refreshed.user);
+        setAuthState("authenticated");
+      } else {
+        redirectToLogin();
+      }
+    };
+
+    void verifySession();
+
+    const onAuthChanged = () => {
+      const latest = getAuthSession();
+      if (latest?.accessToken && isAccessTokenFresh(latest.accessToken)) {
+        setUser(latest.user);
+        setAuthState("authenticated");
+      } else {
+        redirectToLogin();
+      }
+    };
+    window.addEventListener("cra-auth-changed", onAuthChanged);
+    return () => {
+      active = false;
+      window.removeEventListener("cra-auth-changed", onAuthChanged);
+    };
+  }, [pathname, router]);
+
+  if (authState !== "authenticated" || !user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
+        {authState === "checking" ? "正在核验登录态…" : "未登录，正在跳转至登录页…"}
+      </div>
+    );
+  }
+
+  const avatarChar = user.full_name.slice(0, 1) || "U";
+  const avatarTitle = `${user.full_name} · ${user.role_label}（${user.org_name}）`;
+
+  const handleLogout = async () => {
+    await logoutApi();
+    router.replace("/login");
+  };
 
   return (
     <div
@@ -98,19 +159,20 @@ export function AppShell({ topBar, children, fullHeight = false }: AppShellProps
 
         <div className="mt-auto flex flex-col items-center gap-3">
           <Link
-            href="/login"
-            title="账号与角色切换"
+            href="/org"
+            title="机构与账号管理"
             className="flex h-9 w-9 items-center justify-center rounded-[var(--radius-lg)] text-[var(--rail-muted)] hover:text-white"
           >
             <SettingsIcon />
           </Link>
-          <Link
-            href="/login"
-            title={avatarTitle}
-            className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-[#1e3a8a] text-[13px] font-semibold text-[var(--brand-soft)]"
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            title={`${avatarTitle}（点击退出登录）`}
+            className="flex h-[34px] w-[34px] cursor-pointer items-center justify-center rounded-full bg-[#1e3a8a] text-[13px] font-semibold text-[var(--brand-soft)] hover:bg-rose-700 hover:text-white"
           >
             {avatarChar}
-          </Link>
+          </button>
         </div>
       </aside>
 

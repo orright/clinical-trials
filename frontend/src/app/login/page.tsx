@@ -1,12 +1,14 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState, type FormEvent } from "react";
 
 import { LoginCoverSvg } from "@/components/login/login-cover-svg";
 import { ApiError, loginApi } from "@/lib/api-client";
 
 type LoginTab = "email" | "quick";
+
+const SHOW_DEMO_ROLES = process.env.NODE_ENV === "development";
 
 const DEV_ACCOUNTS = [
   { label: "项目管理员 · 沈默", email: "admin@huadong-ped.org", scope: "全项目 / 全部中心" },
@@ -15,11 +17,15 @@ const DEV_ACCOUNTS = [
   { label: "独立审计员 · 顾衡", email: "auditor@huadong-ped.org", scope: "只读 / 禁看原件" },
 ];
 
-export default function LoginPage() {
+function LoginPageInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const rawNext = searchParams.get("next") ?? "/cases";
+  const safeNext = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/cases";
+
   const [tab, setTab] = useState<LoginTab>("email");
   const [lang, setLang] = useState<"zh" | "en">("zh");
-  const [email, setEmail] = useState("admin@huadong-ped.org");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -33,7 +39,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       await loginApi(email, password);
-      router.push("/cases");
+      router.replace(safeNext);
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMsg(err.message);
@@ -147,26 +153,28 @@ export default function LoginPage() {
                 <span className="absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-[var(--brand)]" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab("quick");
-                setHelperMsg(null);
-              }}
-              className={`relative cursor-pointer pb-2.5 transition-colors ${
-                tab === "quick"
-                  ? "font-semibold text-[var(--ink-primary)]"
-                  : "text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]"
-              }`}
-            >
-              {lang === "zh" ? "测试角色" : "Demo Roles"}
-              {tab === "quick" && (
-                <span className="absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-[var(--brand)]" />
-              )}
-            </button>
+            {SHOW_DEMO_ROLES && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("quick");
+                  setHelperMsg(null);
+                }}
+                className={`relative cursor-pointer pb-2.5 transition-colors ${
+                  tab === "quick"
+                    ? "font-semibold text-[var(--ink-primary)]"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]"
+                }`}
+              >
+                {lang === "zh" ? "测试角色" : "Demo Roles"}
+                {tab === "quick" && (
+                  <span className="absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-[var(--brand)]" />
+                )}
+              </button>
+            )}
           </div>
 
-          {tab === "quick" && (
+          {SHOW_DEMO_ROLES && tab === "quick" && (
             <div className="mt-5 space-y-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-toolbar)] p-2.5">
               <div className="px-1 text-[11.5px] text-[var(--ink-muted)]">
                 点击一键填充开发环境机构账号（默认密码 CraDev!2026）
@@ -310,5 +318,19 @@ export default function LoginPage() {
         </footer>
       </section>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-[var(--bg-surface)] text-[13px] text-[var(--ink-muted)]">
+          正在加载登录页…
+        </div>
+      }
+    >
+      <LoginPageInner />
+    </Suspense>
   );
 }

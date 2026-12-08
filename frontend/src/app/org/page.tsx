@@ -71,6 +71,9 @@ export default function OrgManagementPage() {
 
   useEffect(() => {
     void loadData();
+    const onAuth = () => void loadData();
+    window.addEventListener("cra-auth-changed", onAuth);
+    return () => window.removeEventListener("cra-auth-changed", onAuth);
   }, [loadData]);
 
   const handleSaveOrgName = async () => {

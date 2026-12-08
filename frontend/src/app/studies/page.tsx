@@ -115,6 +115,9 @@ export default function StudiesManagementPage() {
 
   useEffect(() => {
     void loadStudies();
+    const onAuth = () => void loadStudies();
+    window.addEventListener("cra-auth-changed", onAuth);
+    return () => window.removeEventListener("cra-auth-changed", onAuth);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
