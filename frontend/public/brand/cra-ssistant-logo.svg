@@ -1,0 +1,26 @@
+<svg width="320" height="72" viewBox="0 0 320 72" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="cra-bg" x1="14" y1="13" x2="58" y2="59" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="48%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+    <linearGradient id="cra-chk" x1="28" y1="36" x2="50" y2="25" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#67E8F9"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(10, 12)">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#cra-bg)"/>
+    <rect x="2.75" y="2.75" width="42.5" height="42.5" rx="11.25" stroke="white" stroke-opacity="0.22" stroke-width="1.2"/>
+    <path d="M24 11V37M11 24H37" stroke="white" stroke-opacity="0.1" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M32.4 15.2A12.2 12.2 0 1 0 32.4 32.8" stroke="white" stroke-width="3.8" stroke-linecap="round"/>
+    <path d="M19.5 24.4L23.5 28.4L36.2 15.6" stroke="url(#cra-chk)" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="72" y="38" font-family="Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', sans-serif" font-size="27" font-weight="700" letter-spacing="-0.8" fill="#0F172A">
+    CRA<tspan fill="#1D4ED8">-ssistant</tspan>
+  </text>
+  <text x="73" y="56" font-family="Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', sans-serif" font-size="11.5" font-weight="500" letter-spacing="1.2" fill="#526075">
+    临床入组智能审核平台
+  </text>
+</svg>

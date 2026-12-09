@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { BrandIcon } from "@/components/ui/brand-logo";
 import {
   AuditIcon,
   OrgIcon,
@@ -126,9 +127,10 @@ export function AppShell({ topBar, children, fullHeight = false }: AppShellProps
         <Link
           href="/cases"
           aria-label="CRA-ssistant 首页"
-          className="flex h-[34px] w-[34px] items-center justify-center rounded-[var(--radius-lg)] bg-[var(--brand)] text-[14px] font-bold tracking-tight text-white"
+          title="CRA-ssistant 临床入组审核平台"
+          className="transition-transform duration-[var(--dur-fast)] hover:scale-105"
         >
-          CR
+          <BrandIcon size={36} />
         </Link>
 
         <nav className="flex w-full flex-col items-center gap-1.5">

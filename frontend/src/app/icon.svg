@@ -1,0 +1,18 @@
+<svg width="64" height="64" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="cra-bg" x1="4" y1="3" x2="44" y2="45" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="48%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+    <linearGradient id="cra-chk" x1="18" y1="24" x2="38" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#67E8F9"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#cra-bg)"/>
+  <rect x="2.75" y="2.75" width="42.5" height="42.5" rx="11.25" stroke="white" stroke-opacity="0.22" stroke-width="1.2"/>
+  <path d="M24 11V37M11 24H37" stroke="white" stroke-opacity="0.1" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M32.4 15.2A12.2 12.2 0 1 0 32.4 32.8" stroke="white" stroke-width="3.8" stroke-linecap="round"/>
+  <path d="M19.5 24.4L23.5 28.4L36.2 15.6" stroke="url(#cra-chk)" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

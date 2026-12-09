@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
 
 import { LoginCoverSvg } from "@/components/login/login-cover-svg";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { ApiError, loginApi } from "@/lib/api-client";
 
 type LoginTab = "email" | "quick";
@@ -58,10 +59,8 @@ function LoginPageInner() {
         <LoginCoverSvg className="pointer-events-none absolute inset-0 h-full w-full select-none" />
 
         <div className="relative z-10 max-w-[600px] px-14 pb-16 xl:px-20">
-          <div className="text-[22px] font-semibold tracking-tight text-[#2A4B9B]">
-            {lang === "zh" ? "CRA-ssistant 临床研究" : "CRA-ssistant Clinical"}
-          </div>
-          <h1 className="mt-2 bg-gradient-to-r from-[#2D4EA6] via-[#4C5BD4] to-[#6B5CE7] bg-clip-text text-[26px] leading-[1.35] font-bold tracking-tight text-transparent xl:text-[30px]">
+          <BrandLogo variant="hero" lang={lang} />
+          <h1 className="mt-4 bg-gradient-to-r from-[#2D4EA6] via-[#4C5BD4] to-[#6B5CE7] bg-clip-text text-[26px] leading-[1.35] font-bold tracking-tight text-transparent xl:text-[30px]">
             {lang === "zh"
               ? "临床试验入组智能审核平台"
               : "Clinical Trial Screening Platform"}
@@ -88,12 +87,7 @@ function LoginPageInner() {
       <section className="safe-pb relative flex min-h-[100dvh] flex-col justify-between bg-[var(--bg-surface)] px-5 py-6 sm:px-14 sm:py-7">
         {/* Top-Right Language Switcher */}
         <div className="flex items-center justify-between lg:justify-end">
-          <div className="flex items-center gap-2 lg:hidden">
-            <span className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-md)] bg-[var(--brand)] text-[12px] font-bold text-white">
-              CR
-            </span>
-            <span className="text-[15px] font-bold text-[var(--ink-primary)]">CRA-ssistant</span>
-          </div>
+          <BrandLogo variant="compact" className="lg:hidden" />
 
           <div className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
             <button
@@ -120,19 +114,7 @@ function LoginPageInner() {
 
         {/* Centered Brand Wordmark & Clean Underline Auth Form */}
         <div className="mx-auto my-auto w-full max-w-[360px] py-10">
-          {/* Dual-Mark Clinical Brand Lockup (TrialOS | Wiz rhythm) */}
-          <div className="mb-10 flex items-center justify-center gap-3.5">
-            <span className="text-[28px] font-bold tracking-[-0.03em] text-[var(--ink-primary)]">
-              CRA<span className="text-[var(--brand)]">-ssistant</span>
-            </span>
-            <span className="h-6 w-px bg-[var(--border-strong)]" aria-hidden="true" />
-            <span className="inline-flex items-center gap-1.5 text-[15px] font-semibold tracking-tight text-[var(--ink-secondary)]">
-              <span className="flex h-6 w-6 items-center justify-center rounded-[6px] bg-[var(--brand)] text-[11px] font-bold text-white">
-                CR
-              </span>
-              Screen
-            </span>
-          </div>
+          <BrandLogo variant="lockup" lang={lang} className="mb-10" />
 
           {/* Minimal Underlined Tab Bar */}
           <div className="flex items-center gap-7 border-b border-[var(--border-subtle)] text-[14px]">
