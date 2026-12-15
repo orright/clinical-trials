@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { ProgressDot, QueryStatusDot } from "@/components/ui/progress-dot";
+import { ProgressDot } from "@/components/ui/progress-dot";
 import type { ApiCaseDetail } from "@/lib/api-cases";
 import type { ApiAssessmentRunDetail } from "@/lib/api-runs";
 
@@ -15,7 +15,6 @@ export type WorkbenchNavNode =
 interface CaseTreeSidebarProps {
   caseDetail: ApiCaseDetail;
   activeRun: ApiAssessmentRunDetail | null;
-  queryCount: number;
   selectedNode: WorkbenchNavNode;
   onSelectNode: (node: WorkbenchNavNode) => void;
   onTriggerUpload?: () => void;
@@ -27,7 +26,6 @@ interface CaseTreeSidebarProps {
 export function CaseTreeSidebar({
   caseDetail,
   activeRun,
-  queryCount,
   selectedNode,
   onSelectNode,
   onTriggerUpload,
@@ -107,7 +105,6 @@ export function CaseTreeSidebar({
         <span className="truncate">受试者信息</span>
         <span className="flex items-center gap-1.5">
           <ProgressDot done={1} total={1} />
-          <QueryStatusDot count={queryCount} alertLevel={caseDetail.identity_alert_level} />
         </span>
       </button>
 
@@ -241,15 +238,14 @@ export function CaseTreeSidebar({
         )}
       </div>
 
-      {/* Folder 3: Source Discrepancies & Queries */}
+      {/* Folder 3: Source Discrepancies & Notes */}
       <div className="mt-1 border-t border-[var(--border-subtle)] pt-1">
         <button
           type="button"
           onClick={() => selectAndClose({ kind: "queries" })}
           className={rowCls(isSelected({ kind: "queries" }))}
         >
-          <span className="truncate">通用表单 · 质疑与矛盾</span>
-          <QueryStatusDot count={queryCount} alertLevel={caseDetail.identity_alert_level} />
+          <span className="truncate">源文档口径核对</span>
         </button>
       </div>
       </aside>

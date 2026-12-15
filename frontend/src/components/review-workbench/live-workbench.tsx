@@ -496,13 +496,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
               <option value="exclusion">仅看排除标准</option>
             </select>
           </div>
-          <button
-            type="button"
-            onClick={() => setSelectedNode({ kind: "queries" })}
-            className="cursor-pointer text-[12px] text-[var(--ink-secondary)] hover:text-[var(--brand)]"
-          >
-            质疑：<strong className="font-mono-num text-[var(--ink-primary)]">{queries.length}</strong>
-          </button>
         </div>
 
         {/* Mobile Quick View Tabs (< lg) */}
@@ -530,12 +523,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
                   if (targetDoc) handleSelectNode({ kind: "document", docId: targetDoc });
                   else setMobileTreeOpen(true);
                 },
-              },
-              {
-                key: "queries",
-                label: `质疑 (${queries.length})`,
-                active: selectedNode.kind === "queries",
-                onClick: () => handleSelectNode({ kind: "queries" }),
               },
             ] as const
           ).map((tab) => (
@@ -579,7 +566,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
           <CaseTreeSidebar
             caseDetail={caseDetail}
             activeRun={activeRun}
-            queryCount={queries.length}
             selectedNode={selectedNode}
             onSelectNode={handleSelectNode}
             onTriggerUpload={handleTriggerUpload}

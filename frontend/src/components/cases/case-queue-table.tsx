@@ -3,7 +3,7 @@
 import Link from "next/link";
 
 import { TrashIcon } from "@/components/ui/icons";
-import { ProgressDot, QueryStatusDot } from "@/components/ui/progress-dot";
+import { ProgressDot } from "@/components/ui/progress-dot";
 import type { CaseWorkflowState } from "@/components/ui/status-badge";
 
 export interface QueueRowItem {
@@ -24,7 +24,6 @@ export interface QueueRowItem {
   inclusionTotal: number;
   exclusionDone: number;
   exclusionTotal: number;
-  pendingReview: number;
   workflowState: CaseWorkflowState;
   updatedAt: string;
   identityAlertLevel?: "none" | "discrepancy" | "cross_patient_mismatch";
@@ -171,7 +170,6 @@ export function CaseQueueTable({
             <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">标准版本</th>
             <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">受试者状态</th>
             <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">材料解析</th>
-            <th className="whitespace-nowrap px-3.5 py-2.5 text-center font-semibold">质疑状态</th>
             <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">入选核查</th>
             <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">排除核查</th>
             <th className="hidden whitespace-nowrap px-3.5 py-2.5 font-semibold lg:table-cell">
@@ -183,13 +181,13 @@ export function CaseQueueTable({
         <tbody className="tabular-num divide-y divide-[var(--border-subtle)] text-[13px]">
           {loading ? (
             <tr>
-              <td colSpan={9} className="px-4 py-12 text-center text-[13px] text-[var(--ink-muted)]">
+              <td colSpan={8} className="px-4 py-12 text-center text-[13px] text-[var(--ink-muted)]">
                 正在加载授权中心受试者列表…
               </td>
             </tr>
           ) : visibleCases.length === 0 ? (
             <tr>
-              <td colSpan={9} className="px-4 py-12 text-center text-[13px] text-[var(--ink-muted)]">
+              <td colSpan={8} className="px-4 py-12 text-center text-[13px] text-[var(--ink-muted)]">
                 当前筛选条件下暂无受试者记录
               </td>
             </tr>
@@ -266,14 +264,6 @@ export function CaseQueueTable({
                         </span>
                       </div>
                     )}
-                  </td>
-
-                  {/* Query / Discrepancy Badge */}
-                  <td className="whitespace-nowrap px-3.5 py-3 text-center">
-                    <QueryStatusDot
-                      count={item.pendingReview}
-                      alertLevel={item.identityAlertLevel}
-                    />
                   </td>
 
                   {/* Inclusion Progress Pie */}

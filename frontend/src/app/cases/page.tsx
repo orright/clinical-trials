@@ -74,7 +74,6 @@ function mapApiCaseToRow(
     inclusionTotal: 4,
     exclusionDone: item.active_run_id ? 15 : 0,
     exclusionTotal: 15,
-    pendingReview: item.parsing_documents,
     workflowState: wfMap[item.workflow_status],
     updatedAt: item.updated_at.slice(0, 16).replace("T", " "),
     identityAlertLevel: item.identity_alert_level,
