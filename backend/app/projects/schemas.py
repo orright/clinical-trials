@@ -140,13 +140,21 @@ class CriteriaVersionCreate(BaseModel):
     model_config = _STRIP_CONFIG
 
     version_label: str = Field(..., min_length=1, max_length=64)
+    protocol_version: str | None = Field(default=None, max_length=64)
     clone_from_version_id: uuid.UUID | None = None
+
+
+class CriteriaVersionUpdate(BaseModel):
+    model_config = _STRIP_CONFIG
+
+    protocol_version: str | None = Field(default=None, max_length=64)
 
 
 class CriteriaImportJsonRequest(BaseModel):
     model_config = _STRIP_CONFIG
 
     version_label: str = Field(..., min_length=1, max_length=64)
+    protocol_version: str | None = Field(default=None, max_length=64)
     payload: dict[str, Any]
     auto_publish: bool = False
 
@@ -155,6 +163,7 @@ class CriteriaVersionOut(BaseModel):
     id: uuid.UUID
     study_id: uuid.UUID
     version_label: str
+    protocol_version: str | None = None
     status: str
     published_at: datetime | None
     created_at: datetime

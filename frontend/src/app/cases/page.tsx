@@ -17,7 +17,6 @@ import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
 import { UploadIcon } from "@/components/ui/icons";
 import { Skeleton, TopProgressBar } from "@/components/ui/skeleton";
-import type { CaseWorkflowState } from "@/components/ui/status-badge";
 import { CasesPageSkeleton } from "@/components/ui/workbench-loading";
 import {
   createScreeningCaseApi,
@@ -36,7 +35,6 @@ import {
   buildStudyHref,
   recordRecentStudy,
   resolveStudyPi,
-  resolveStudyVersionLabel,
 } from "@/lib/portal-context";
 
 function getTodayDateString(): string {
@@ -49,16 +47,9 @@ function getTodayDateString(): string {
 
 function mapApiCaseToRow(
   item: ApiCaseSummary,
-  versionLabel: string,
+  fallbackProtocolVersion: string | null,
   parseProgress?: CaseParseProgress,
 ): QueueRowItem {
-  const wfMap: Record<ApiCaseSummary["workflow_status"], CaseWorkflowState> = {
-    open: item.document_count > 0 ? "in_review" : "need_more_info",
-    need_more_info: "need_more_info",
-    finalized: "finalized",
-    amended: "in_review",
-    deleting: "need_more_info",
-  };
   const isParsing = item.parsing_documents > 0;
   return {
     backendId: item.id,
@@ -66,7 +57,7 @@ function mapApiCaseToRow(
     siteId: item.site_id,
     siteLabel: item.site_code,
     runLabel: item.document_count > 0 ? `${item.document_count} 份资料` : "待上传材料",
-    criteriaVersion: versionLabel,
+    protocolVersion: item.protocol_version || fallbackProtocolVersion || "—",
     sex: item.derived_sex || (isParsing ? "解析中" : item.document_count > 0 ? "已解析" : "待上传"),
     ageLabel:
       item.derived_age_label ||
@@ -75,7 +66,7 @@ function mapApiCaseToRow(
         : item.document_count > 0
           ? "待核人口学"
           : "待上传"),
-    screeningDate: item.screening_date,
+    auditDate: item.review_date ?? item.screening_date,
     totalPages: item.total_pages,
     validPages: item.valid_pages,
     filteredNoisePages: item.filtered_pages,
@@ -83,7 +74,7 @@ function mapApiCaseToRow(
     inclusionTotal: 4,
     exclusionDone: item.active_run_id ? 15 : 0,
     exclusionTotal: 15,
-    workflowState: wfMap[item.workflow_status],
+    reviewStatus: item.review_status,
     updatedAt: item.updated_at.slice(0, 16).replace("T", " "),
     identityAlertLevel: item.identity_alert_level,
     parsingDocuments: item.parsing_documents,
@@ -209,19 +200,15 @@ function CasesDashboardInner() {
   });
 
   const activeStudy = studies.find((s) => s.id === activeStudyId) ?? null;
-  const versionLabel = activeStudy ? resolveStudyVersionLabel(activeStudy) : "未发布标准";
+  const activeProtocolVersion = activeStudy?.active_protocol_version ?? null;
   const activePi = activeStudy ? resolveStudyPi(activeStudy) : "";
   const allRows: QueueRowItem[] = apiCases.map((c) =>
-    mapApiCaseToRow(c, versionLabel, progressByCase[c.id]),
+    mapApiCaseToRow(c, activeProtocolVersion, progressByCase[c.id]),
   );
 
   const visibleCases = allRows.filter((item) => {
     if (siteFilter !== "all" && item.siteId && item.siteId !== siteFilter) return false;
-    if (
-      onlyPending &&
-      item.workflowState !== "in_review" &&
-      item.workflowState !== "need_more_info"
-    ) {
+    if (onlyPending && item.reviewStatus === "reviewed") {
       return false;
     }
     if (searchTerm.trim() && !item.caseId.toLowerCase().includes(searchTerm.trim().toLowerCase())) {
@@ -326,7 +313,7 @@ function CasesDashboardInner() {
         <>
           <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
             <span className="font-mono-num hidden rounded-[var(--radius-sm)] bg-[var(--brand-soft)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--brand)] sm:inline">
-              {versionLabel}
+              方案版本号：{activeProtocolVersion ?? "—"}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -426,7 +413,7 @@ function CasesDashboardInner() {
                       onChange={(e) => setOnlyPending(e.target.checked)}
                       className="h-3.5 w-3.5 rounded border-[var(--border-strong)] accent-[var(--brand)]"
                     />
-                    <span>仅看待复核 / 待补材</span>
+                    <span>仅看待审核 / 审核中</span>
                   </label>
 
                   <Link
@@ -517,7 +504,7 @@ function CasesDashboardInner() {
         <DeleteCaseConfirmModal
           caseId={pendingDelete.caseId}
           subtitle={pendingDelete.runLabel}
-          workflowState={pendingDelete.workflowState}
+          reviewStatus={pendingDelete.reviewStatus}
           liveMode
           reason={deleteReason}
           onReasonChange={setDeleteReason}

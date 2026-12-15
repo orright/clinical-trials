@@ -16,8 +16,9 @@ from app.auth.deps import (
     get_auth_context,
 )
 from app.cases.models import CaseDocument, CaseWorkflowStatus, ScreeningCase
+from app.cases.review_status import derive_review_date, derive_review_status
 from app.core.database import get_db
-from app.projects.models import Site, Study
+from app.projects.models import CriteriaVersion, Site, Study
 from app.reports.builder import (
     CONCLUSION_LABELS_ZH,
     WORKFLOW_LABELS_ZH,
@@ -113,6 +114,12 @@ async def _load_authorized_report(
         .scalars()
         .all()
     )
+    protocol_version = run.protocol_version
+    if not protocol_version:
+        cv = await db.get(CriteriaVersion, run.criteria_version_id)
+        if cv is not None:
+            protocol_version = cv.protocol_version
+
     payload = build_report_payload(
         study=study,
         site=site,
@@ -121,6 +128,7 @@ async def _load_authorized_report(
         criteria_rows=criteria_rows,
         documents=documents,
         queries=queries,
+        protocol_version=protocol_version,
     )
     return case, run, payload
 
@@ -166,34 +174,53 @@ async def list_study_report_archives(
         .scalars()
         .all()
     )
-    runs = list(
+    all_runs = list(
         (
             await db.execute(
                 select(AssessmentRun)
-                .where(
-                    AssessmentRun.case_id.in_(case_ids),
-                    AssessmentRun.status == AssessmentRunStatus.COMPLETED.value,
-                )
+                .where(AssessmentRun.case_id.in_(case_ids))
                 .order_by(AssessmentRun.run_number.desc())
             )
         )
         .scalars()
         .all()
     )
+    versions = list(
+        (await db.execute(select(CriteriaVersion).where(CriteriaVersion.study_id == study.id)))
+        .scalars()
+        .all()
+    )
+    version_map = {v.id: v for v in versions}
 
     docs_by_case: dict[uuid.UUID, list[CaseDocument]] = {}
     for d in docs:
         docs_by_case.setdefault(d.case_id, []).append(d)
 
+    latest_any_run_by_case: dict[uuid.UUID, AssessmentRun] = {}
     latest_run_by_case: dict[uuid.UUID, AssessmentRun] = {}
-    for r in runs:
-        latest_run_by_case.setdefault(r.case_id, r)
+    for r in all_runs:
+        latest_any_run_by_case.setdefault(r.case_id, r)
+        if r.status == AssessmentRunStatus.COMPLETED.value:
+            latest_run_by_case.setdefault(r.case_id, r)
 
     items: list[CaseReportArchiveItem] = []
     for c in cases:
         site = site_map.get(c.site_id)
         cdocs = docs_by_case.get(c.id, [])
         latest_run = latest_run_by_case.get(c.id)
+        latest_any = latest_any_run_by_case.get(c.id)
+        review_status, review_status_zh = derive_review_status(
+            workflow_status=c.workflow_status,
+            latest_run_status=latest_any.status if latest_any else None,
+            has_completed_run=latest_run is not None,
+        )
+        proto_ver: str | None = None
+        if latest_run is not None:
+            proto_ver = latest_run.protocol_version or (
+                version_map[latest_run.criteria_version_id].protocol_version
+                if latest_run.criteria_version_id in version_map
+                else None
+            )
         items.append(
             CaseReportArchiveItem(
                 case_id=c.id,
@@ -202,6 +229,10 @@ async def list_study_report_archives(
                 site_name=site.name if site else "",
                 workflow_status=c.workflow_status,
                 workflow_status_zh=WORKFLOW_LABELS_ZH.get(c.workflow_status, c.workflow_status),
+                review_status=review_status.value,
+                review_status_zh=review_status_zh,
+                review_date=derive_review_date(latest_run.completed_at if latest_run else None),
+                protocol_version=proto_ver,
                 derived_sex=c.derived_sex or "未提取",
                 derived_age_label=c.derived_age_label or "未提取",
                 document_count=len(cdocs),
@@ -276,8 +307,8 @@ async def export_case_report(
         media_type = "application/json; charset=utf-8"
         ext = "json"
 
-    filename_utf8 = f"{screening_id}-Run-v{run_number}-入组审核评估报告.{ext}"
-    ascii_fallback = f"{screening_id}-Run-v{run_number}-report.{ext}"
+    filename_utf8 = f"{screening_id}-Run-v{run_number}-筛选期入选评估.{ext}"
+    ascii_fallback = f"{screening_id}-Run-v{run_number}-screening-assessment.{ext}"
 
     await record_audit_event(
         db,

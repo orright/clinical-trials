@@ -78,6 +78,7 @@ class AssessmentRun(Base):
         nullable=False,
     )
     criteria_version_label: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    protocol_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     frozen_document_ids_jsonb: Mapped[list[str]] = mapped_column(
         JSONB, default=list, nullable=False
     )
@@ -87,6 +88,9 @@ class AssessmentRun(Base):
     llm_provider: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     llm_model: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     clinical_facts_jsonb: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, nullable=False
+    )
+    report_synthesis_jsonb: Mapped[dict[str, Any]] = mapped_column(
         JSONB, default=dict, nullable=False
     )
     overall_conclusion: Mapped[str] = mapped_column(

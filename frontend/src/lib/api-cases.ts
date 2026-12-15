@@ -44,6 +44,11 @@ export interface ApiCaseSummary {
   icf_date: string | null;
   planned_dosing_date: string | null;
   workflow_status: "open" | "need_more_info" | "finalized" | "amended" | "deleting";
+  review_status: "pending" | "in_review" | "reviewed";
+  review_status_zh: string;
+  review_date: string | null;
+  protocol_version: string | null;
+  criteria_version_label: string | null;
   version: number;
   derived_sex: string;
   derived_age_label: string;

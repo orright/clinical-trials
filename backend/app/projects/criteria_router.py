@@ -20,6 +20,7 @@ from app.projects.schemas import (
     CriteriaImportJsonRequest,
     CriteriaVersionCreate,
     CriteriaVersionOut,
+    CriteriaVersionUpdate,
     CriterionItemOut,
 )
 from app.schemas.criteria import ImportedCriteriaBundle, parse_assessment_table_json
@@ -44,13 +45,16 @@ async def persist_imported_criteria_version(
     action_code: str,
     action_label: str,
     detail: str,
+    protocol_version: str | None = None,
 ) -> CriteriaVersionOut:
     _assert_unique_criterion_codes([item.code for item in bundle.all_criteria])
     now = datetime.now(UTC)
+    resolved_proto_ver = (protocol_version or "").strip() or bundle.protocol_version
     version = CriteriaVersion(
         tenant_id=auth.tenant.id,
         study_id=study.id,
         version_label=version_label.strip(),
+        protocol_version=resolved_proto_ver,
         status=(
             CriteriaVersionStatus.PUBLISHED.value
             if auto_publish
@@ -124,6 +128,7 @@ async def load_version_out(db: AsyncSession, version: CriteriaVersion) -> Criter
         id=version.id,
         study_id=version.study_id,
         version_label=version.version_label,
+        protocol_version=version.protocol_version,
         status=version.status,
         published_at=version.published_at,
         created_at=version.created_at,
@@ -178,20 +183,24 @@ async def create_criteria_version(
     study = await ensure_study_access(db, auth, study_id)
 
     src_items: list[Criterion] = []
+    inherited_protocol_version: str | None = None
     if payload.clone_from_version_id is not None:
         source_version = await db.get(CriteriaVersion, payload.clone_from_version_id)
         if source_version is None or source_version.study_id != study.id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="源标准版本不存在")
+        inherited_protocol_version = source_version.protocol_version
         src_items = list(
             (await db.execute(select(Criterion).where(Criterion.version_id == source_version.id)))
             .scalars()
             .all()
         )
 
+    proto_ver = (payload.protocol_version or "").strip() or inherited_protocol_version
     version = CriteriaVersion(
         tenant_id=auth.tenant.id,
         study_id=study.id,
         version_label=payload.version_label.strip(),
+        protocol_version=proto_ver,
         status=CriteriaVersionStatus.DRAFT.value,
         created_by=auth.user.id,
     )
@@ -262,6 +271,7 @@ async def import_criteria_json(
         auth=auth,
         study=study,
         version_label=request.version_label,
+        protocol_version=request.protocol_version,
         bundle=bundle,
         auto_publish=request.auto_publish,
         action_code=(
@@ -273,6 +283,50 @@ async def import_criteria_json(
             f"{len(bundle.exclusion_criteria)} 条排除标准"
         ),
     )
+
+
+@router.patch(
+    "/{study_id}/criteria-versions/{version_id}",
+    response_model=CriteriaVersionOut,
+)
+async def update_criteria_version_metadata(
+    study_id: uuid.UUID,
+    version_id: uuid.UUID,
+    payload: CriteriaVersionUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> CriteriaVersionOut:
+    """Update optional protocol_version metadata on a criteria version (audited)."""
+    require_tenant_admin(auth, "仅租户管理员可管理入排标准版本")
+    study = await ensure_study_access(db, auth, study_id)
+    version = (
+        await db.execute(
+            select(CriteriaVersion)
+            .where(CriteriaVersion.id == version_id, CriteriaVersion.study_id == study.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if version is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="入排标准版本不存在")
+
+    new_proto = (payload.protocol_version or "").strip() or None
+    if new_proto != version.protocol_version:
+        old_display = version.protocol_version or "—"
+        version.protocol_version = new_proto
+        await record_audit_event(
+            db,
+            tenant_id=auth.tenant.id,
+            study_id=study.id,
+            actor_user_id=auth.user.id,
+            actor_name=auth.user.full_name,
+            actor_role=auth.primary_role_label(),
+            action_code="CRITERIA_PROTOCOL_VERSION_UPDATED",
+            action_label="更新方案版本号",
+            target_label=f"{study.code} · {version.version_label}",
+            detail=f"方案版本号：{old_display} -> {new_proto or '—'}",
+        )
+        await db.commit()
+    return await load_version_out(db, version)
 
 
 @router.put(

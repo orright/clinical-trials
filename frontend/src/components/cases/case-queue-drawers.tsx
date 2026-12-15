@@ -3,7 +3,7 @@
 import { useRef, type DragEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { CaseStateBadge, type CaseWorkflowState } from "@/components/ui/status-badge";
+import { ReviewStatusBadge, type ReviewStatus } from "@/components/ui/status-badge";
 import type { ApiSite } from "@/lib/api-client";
 
 interface UploadDrawerProps {
@@ -227,7 +227,7 @@ export function CaseUploadDrawer({
 interface DeleteCaseModalProps {
   caseId: string;
   subtitle: string;
-  workflowState: CaseWorkflowState;
+  reviewStatus: ReviewStatus;
   liveMode: boolean;
   reason: string;
   onReasonChange: (v: string) => void;
@@ -239,7 +239,7 @@ interface DeleteCaseModalProps {
 export function DeleteCaseConfirmModal({
   caseId,
   subtitle,
-  workflowState,
+  reviewStatus,
   liveMode,
   reason,
   onReasonChange,
@@ -274,7 +274,7 @@ export function DeleteCaseConfirmModal({
             <span className="text-[var(--ink-secondary)]">
               筛选号 <strong className="font-mono-num text-[var(--ink-primary)]">{caseId}</strong>
             </span>
-            <CaseStateBadge state={workflowState} />
+            <ReviewStatusBadge status={reviewStatus} />
           </div>
 
           <label className="block">

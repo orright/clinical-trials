@@ -275,10 +275,23 @@ export function SubjectInfoPanel({
           ["受试者筛选号", caseDetail.screening_id],
           ["所属研究中心", `[${caseDetail.site_code}] ${caseDetail.site_name}`],
           [
+            "方案版本号",
+            activeRun?.protocol_version || caseDetail.protocol_version || "—",
+          ],
+          ["审核状态", caseDetail.review_status_zh],
+          [
+            "审核日期",
+            caseDetail.review_date ||
+              (activeRun?.status === "completed" && activeRun.completed_at
+                ? activeRun.completed_at.slice(0, 10)
+                : null) ||
+              caseDetail.screening_date ||
+              "—",
+          ],
+          [
             "人口学派生特征",
             `${caseDetail.derived_sex || "已解析"} · ${caseDetail.derived_age_label || "待核对人口学"}`,
           ],
-          ["审核日期", caseDetail.screening_date],
           [
             "上传与质检统计",
             `${caseDetail.document_count} 份文件 · 有效 ${caseDetail.valid_pages}/${caseDetail.total_pages} 页（滤除 ${caseDetail.filtered_pages} 页）`,
@@ -286,7 +299,7 @@ export function SubjectInfoPanel({
           [
             "当前审核轮次",
             activeRun
-              ? `Run v${activeRun.run_number} · ${activeRun.criteria_version_label}（${activeRun.overall_conclusion}）`
+              ? `Run v${activeRun.run_number} · 方案版本 ${activeRun.protocol_version || caseDetail.protocol_version || "—"}`
               : "尚未发起 AI 入排审核",
           ],
         ].map(([k, v]) => (

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { TrashIcon } from "@/components/ui/icons";
 import { ProgressDot } from "@/components/ui/progress-dot";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { CaseWorkflowState } from "@/components/ui/status-badge";
+import { REVIEW_STATUS_META, type ReviewStatus } from "@/components/ui/status-badge";
 import {
   CaseQueueMobileSkeleton,
   CaseQueueTableSkeleton,
@@ -17,10 +17,10 @@ export interface QueueRowItem {
   siteId?: string;
   siteLabel: string;
   runLabel: string;
-  criteriaVersion: string;
+  protocolVersion: string;
   sex: string;
   ageLabel: string;
-  screeningDate: string;
+  auditDate: string;
   totalPages: number;
   validPages: number;
   filteredNoisePages: number;
@@ -28,7 +28,7 @@ export interface QueueRowItem {
   inclusionTotal: number;
   exclusionDone: number;
   exclusionTotal: number;
-  workflowState: CaseWorkflowState;
+  reviewStatus: ReviewStatus;
   updatedAt: string;
   identityAlertLevel?: "none" | "discrepancy" | "cross_patient_mismatch";
   parsingDocuments?: number;
@@ -46,14 +46,6 @@ interface CaseQueueTableProps {
   loading?: boolean;
   onRequestDelete: (item: QueueRowItem) => void;
 }
-
-const STATUS_TEXT_MAP: Record<CaseWorkflowState, { label: string; colorClass: string }> = {
-  in_review: { label: "待人工复核", colorClass: "text-[var(--warn-ink)]" },
-  screened_pass: { label: "初筛符合", colorClass: "text-[var(--pass-ink)]" },
-  excluded_alert: { label: "疑似排除", colorClass: "text-[var(--fail-ink)]" },
-  need_more_info: { label: "待补材料", colorClass: "text-[var(--ink-secondary)]" },
-  finalized: { label: "已定稿", colorClass: "text-[var(--brand)]" },
-};
 
 export function CaseQueueTable({
   visibleCases,
@@ -74,7 +66,7 @@ export function CaseQueueTable({
           </div>
         ) : (
           visibleCases.map((item) => {
-            const st = STATUS_TEXT_MAP[item.workflowState];
+            const st = REVIEW_STATUS_META[item.reviewStatus] ?? REVIEW_STATUS_META.pending;
             const isParsing = (item.parsingDocuments ?? 0) > 0;
             const pct = Math.max(8, Math.min(99, item.parseProgress?.progress ?? 12));
             return (
@@ -89,15 +81,15 @@ export function CaseQueueTable({
                         {item.caseId}
                       </Link>
                       <span className="font-mono-num rounded bg-[var(--bg-toolbar)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
-                        {item.criteriaVersion}
+                        {item.protocolVersion}
                       </span>
-                      <span className={`text-[12px] font-semibold ${st.colorClass}`}>
+                      <span className={`text-[12px] font-semibold ${st.textClass}`}>
                         {st.label}
                       </span>
                     </div>
                     <div className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
                       {item.sex} · {item.ageLabel} · 审核日期{" "}
-                      <span className="font-mono-num">{item.screeningDate}</span>
+                      <span className="font-mono-num">{item.auditDate}</span>
                     </div>
                   </div>
                   <button
@@ -169,8 +161,8 @@ export function CaseQueueTable({
         <thead>
           <tr className="border-b border-[var(--border)] bg-[var(--bg-toolbar)] text-[12px] text-[var(--ink-muted)]">
             <th className="whitespace-nowrap px-4 py-2.5 font-semibold">受试者</th>
-            <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">标准版本</th>
-            <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">受试者状态</th>
+            <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">方案版本号</th>
+            <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">审核状态</th>
             <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">材料解析</th>
             <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">入选核查</th>
             <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">排除核查</th>
@@ -191,8 +183,8 @@ export function CaseQueueTable({
             </tr>
           ) : (
             visibleCases.map((item) => {
-              const st = STATUS_TEXT_MAP[item.workflowState];
-              const isFinal = item.workflowState === "finalized";
+              const st = REVIEW_STATUS_META[item.reviewStatus] ?? REVIEW_STATUS_META.pending;
+              const isFinal = item.reviewStatus === "reviewed";
               return (
                 <tr
                   key={item.backendId ?? item.caseId}
@@ -218,13 +210,13 @@ export function CaseQueueTable({
                     </div>
                   </td>
 
-                  {/* Criteria Version */}
+                  {/* Protocol Version */}
                   <td className="font-mono-num whitespace-nowrap px-3.5 py-3 text-[12.5px] text-[var(--ink-secondary)]">
-                    {item.criteriaVersion}
+                    {item.protocolVersion}
                   </td>
 
-                  {/* Subject Status */}
-                  <td className={`whitespace-nowrap px-3.5 py-3 text-[12.5px] font-medium ${st.colorClass}`}>
+                  {/* Review Status */}
+                  <td className={`whitespace-nowrap px-3.5 py-3 text-[12.5px] font-medium ${st.textClass}`}>
                     {st.label}
                   </td>
 
@@ -290,7 +282,7 @@ export function CaseQueueTable({
                       {item.sex} · {item.ageLabel}
                     </span>
                     <span className="font-mono-num ml-2 text-[var(--ink-muted)]">
-                      {item.screeningDate}
+                      {item.auditDate}
                     </span>
                   </td>
 

@@ -180,7 +180,7 @@ function ReportsCenterInner() {
     setErrorMsg(null);
     try {
       const ext = format === "markdown" ? "md" : format;
-      const fallback = `${report.screening_id}-Run-v${report.run_number}-入组审核评估报告.${ext}`;
+      const fallback = `${report.screening_id}-Run-v${report.run_number}-筛选期入选评估.${ext}`;
       const res = await downloadCaseReportApi(report.case_id, format, fallback, report.run_id);
       setNotice(
         `已生成并下载正式脱敏报告 ${res.filename}（通道：${res.engine}，已写入只追加审计日志）`,
@@ -331,7 +331,7 @@ function ReportsCenterInner() {
                         {item.screening_id}
                       </span>
                       <span className="rounded bg-[var(--bg-toolbar)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
-                        {item.workflow_status_zh}
+                        {item.review_status_zh}
                       </span>
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[11.5px] text-[var(--ink-secondary)]">

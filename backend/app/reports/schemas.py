@@ -23,6 +23,9 @@ class ReportCriterionRow(BaseModel):
     impact_label_zh: str
     effective_impact: str
     effective_label_zh: str
+    verdict_icon: str = "⚠️"
+    verdict_tone: str = "warn"
+    verdict_label: str = ""
     reasoning: str
     evidences: list[ReportEvidenceItem] = Field(default_factory=list)
     deterministic_check: dict[str, Any] | None = None
@@ -59,6 +62,17 @@ class ReportMissingItem(BaseModel):
     reason: str
 
 
+class ReportPatientProfile(BaseModel):
+    demographics: str
+    core_diagnosis_and_status: str
+
+
+class ReportFinalConclusion(BaseModel):
+    recommendation_code: str
+    recommendation_label: str
+    reason: str
+
+
 class ReportSummaryStats(BaseModel):
     total_criteria: int
     inclusion_passed: int
@@ -74,6 +88,7 @@ class ReportSummaryStats(BaseModel):
 class ReportPayload(BaseModel):
     """Strictly PHI/PII-redacted clinical trial enrollment screening report snapshot."""
 
+    report_title: str = "筛选期入选评估"
     study_id: uuid.UUID
     study_code: str
     study_name: str
@@ -84,15 +99,19 @@ class ReportPayload(BaseModel):
     screening_id: str
     workflow_status: str
     workflow_status_zh: str
+    review_status: str = "in_review"
+    review_status_zh: str = "审核中"
     derived_sex: str
     derived_age_label: str
     icf_date: date | None
     icf_verified: bool
     screening_date: date
+    review_date: date | None = None
     planned_dosing_date: date | None
     run_id: uuid.UUID
     run_number: int
     criteria_version_label: str
+    protocol_version: str | None = None
     llm_provider: str
     llm_model: str
     overall_conclusion: str
@@ -100,6 +119,21 @@ class ReportPayload(BaseModel):
     run_completed_at: datetime | None
     generated_at: datetime
     stats: ReportSummaryStats
+    patient_profile: ReportPatientProfile = Field(
+        default_factory=lambda: ReportPatientProfile(
+            demographics="已脱敏资料中暂未提取到完整人口学信息。",
+            core_diagnosis_and_status="详见下方逐条入排核查结果。",
+        )
+    )
+    key_risk_alerts: list[str] = Field(default_factory=list)
+    missing_materials: list[str] = Field(default_factory=list)
+    final_conclusion: ReportFinalConclusion = Field(
+        default_factory=lambda: ReportFinalConclusion(
+            recommendation_code="pending_additional_info",
+            recommendation_label="【待补充材料后再评估】",
+            reason="待研究者结合完整资料最终确认。",
+        )
+    )
     documents: list[ReportDocumentSummary] = Field(default_factory=list)
     identity_alert_level: str
     identity_discrepancies: list[dict[str, Any]] = Field(default_factory=list)
@@ -117,6 +151,10 @@ class CaseReportArchiveItem(BaseModel):
     site_name: str
     workflow_status: str
     workflow_status_zh: str
+    review_status: str = "in_review"
+    review_status_zh: str = "审核中"
+    review_date: date | None = None
+    protocol_version: str | None = None
     derived_sex: str
     derived_age_label: str
     document_count: int

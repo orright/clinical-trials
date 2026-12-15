@@ -79,6 +79,7 @@ export interface ApiCriteriaVersion {
   id: string;
   study_id: string;
   version_label: string;
+  protocol_version: string | null;
   status: "draft" | "published";
   published_at: string | null;
   created_at: string;
@@ -294,14 +295,32 @@ export async function createCriteriaDraftApi(
   studyId: string,
   versionLabel: string,
   cloneFromVersionId?: string,
+  protocolVersion?: string | null,
 ): Promise<ApiCriteriaVersion> {
   return apiFetch<ApiCriteriaVersion>(`/studies/${studyId}/criteria-versions`, {
     method: "POST",
     body: JSON.stringify({
       version_label: versionLabel,
+      protocol_version: protocolVersion ?? null,
       clone_from_version_id: cloneFromVersionId ?? null,
     }),
   });
+}
+
+export async function updateCriteriaVersionProtocolApi(
+  studyId: string,
+  versionId: string,
+  protocolVersion: string | null,
+): Promise<ApiCriteriaVersion> {
+  return apiFetch<ApiCriteriaVersion>(
+    `/studies/${studyId}/criteria-versions/${versionId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        protocol_version: protocolVersion?.trim() || null,
+      }),
+    },
+  );
 }
 
 export async function importCriteriaJsonApi(
@@ -309,6 +328,7 @@ export async function importCriteriaJsonApi(
   versionLabel: string,
   payload: Record<string, unknown>,
   autoPublish = false,
+  protocolVersion?: string | null,
 ): Promise<ApiCriteriaVersion> {
   return apiFetch<ApiCriteriaVersion>(
     `/studies/${studyId}/criteria-versions/import-json`,
@@ -316,6 +336,7 @@ export async function importCriteriaJsonApi(
       method: "POST",
       body: JSON.stringify({
         version_label: versionLabel,
+        protocol_version: protocolVersion?.trim() || null,
         payload,
         auto_publish: autoPublish,
       }),
