@@ -47,6 +47,8 @@ class Study(Base):
     )
     code: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(300), nullable=False)
+    sponsor_name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    principal_investigator: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     strict_pii_redaction: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -70,6 +72,7 @@ class Site(Base):
     code: Mapped[str] = mapped_column(String(32), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     coordinator_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    principal_investigator: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

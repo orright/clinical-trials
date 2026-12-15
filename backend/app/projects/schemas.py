@@ -16,6 +16,7 @@ class SiteCreate(BaseModel):
     code: str = Field(..., min_length=1, max_length=32)
     name: str = Field(..., min_length=1, max_length=200)
     coordinator_name: str = Field(default="", max_length=120)
+    principal_investigator: str = Field(default="", max_length=120)
 
 
 class SiteUpdate(BaseModel):
@@ -23,6 +24,7 @@ class SiteUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     coordinator_name: str | None = Field(default=None, max_length=120)
+    principal_investigator: str | None = Field(default=None, max_length=120)
 
 
 class SiteOut(BaseModel):
@@ -30,6 +32,7 @@ class SiteOut(BaseModel):
     code: str
     name: str
     coordinator_name: str
+    principal_investigator: str = ""
 
 
 class StudyCreate(BaseModel):
@@ -37,6 +40,8 @@ class StudyCreate(BaseModel):
 
     code: str = Field(..., min_length=1, max_length=64)
     name: str = Field(..., min_length=1, max_length=300)
+    sponsor_name: str = Field(default="", max_length=200)
+    principal_investigator: str = Field(default="", max_length=120)
     strict_pii_redaction: bool = True
 
 
@@ -44,17 +49,39 @@ class StudyUpdate(BaseModel):
     model_config = _STRIP_CONFIG
 
     name: str | None = Field(default=None, min_length=1, max_length=300)
+    sponsor_name: str | None = Field(default=None, max_length=200)
+    principal_investigator: str | None = Field(default=None, max_length=120)
     strict_pii_redaction: bool | None = None
+
+
+class StudyCaseStatsOut(BaseModel):
+    total_cases: int = 0
+    pending_cases: int = 0
+    in_review_cases: int = 0
+    reviewed_cases: int = 0
+    report_ready_cases: int = 0
+    latest_report_at: datetime | None = None
+    latest_activity_at: datetime | None = None
 
 
 class StudyOut(BaseModel):
     id: uuid.UUID
     code: str
     name: str
+    org_name: str = ""
+    org_code: str = ""
+    sponsor_name: str = ""
+    principal_investigator: str = ""
+    display_pi: str = ""
     strict_pii_redaction: bool
     sites: list[SiteOut]
     active_version_label: str | None = None
+    active_protocol_version: str | None = None
     active_version_published_at: datetime | None = None
+    case_stats: StudyCaseStatsOut = Field(default_factory=StudyCaseStatsOut)
+    user_roles: list[str] = Field(default_factory=list)
+    is_study_wide_scope: bool = False
+    has_unredacted_pii_access: bool = False
 
 
 class StudyDeleteReceiptOut(BaseModel):

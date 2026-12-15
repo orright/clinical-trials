@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { OrgDirectoryPanel } from "@/components/org/org-directory-panel";
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
+import { ArrowLeftIcon } from "@/components/ui/icons";
 import {
   createOrgUserApi,
   fetchOrgDirectoryApi,
@@ -184,6 +185,14 @@ export default function OrgManagementPage() {
       topBar={
         <>
           <div className="flex min-w-0 items-center gap-2">
+            <Link
+              href="/workspace"
+              className="inline-flex h-[30px] shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-toolbar)] px-2.5 text-[12px] font-semibold text-[var(--ink-primary)] transition-colors hover:border-[var(--brand)] hover:bg-[var(--bg-selected)] hover:text-[var(--brand)]"
+            >
+              <ArrowLeftIcon width={13} height={13} />
+              <span className="hidden sm:inline">我的工作台</span>
+            </Link>
+            <span className="hidden text-[var(--border-strong)] sm:inline">/</span>
             <h1 className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
               机构与成员管理
             </h1>

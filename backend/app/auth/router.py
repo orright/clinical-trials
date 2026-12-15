@@ -46,6 +46,7 @@ class UserProfileOut(BaseModel):
     id: uuid.UUID
     org_id: uuid.UUID
     org_name: str
+    org_code: str = ""
     email: str
     full_name: str
     is_org_admin: bool
@@ -83,6 +84,7 @@ async def _build_profile(db: AsyncSession, auth: AuthContext) -> UserProfileOut:
         id=auth.user.id,
         org_id=auth.org.id,
         org_name=auth.org.name,
+        org_code=auth.org.code,
         email=auth.user.email,
         full_name=auth.user.full_name,
         is_org_admin=auth.user.is_org_admin,

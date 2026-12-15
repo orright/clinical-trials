@@ -20,7 +20,9 @@ import {
 import { useCaseLiveSync } from "@/components/review-workbench/use-case-live-sync";
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
+import { ArrowLeftIcon } from "@/components/ui/icons";
 import type { EligibilityImpact } from "@/components/ui/status-badge";
+import { buildStudyHref } from "@/lib/portal-context";
 import {
   retryDocumentParseApi,
   uploadCaseDocumentApi,
@@ -327,12 +329,25 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
   return (
     <AppShell
       fullHeight
+      railStudyId={caseDetail.study_id}
       topBar={
         <>
-          <span className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
-            <span className="hidden sm:inline">受试者入组审核工作台</span>
-            <span className="font-mono-num sm:hidden">{caseDetail.screening_id}</span>
-          </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <Link
+              href={buildStudyHref("/cases", caseDetail.study_id)}
+              className="inline-flex h-[30px] shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-toolbar)] px-2.5 text-[12px] font-semibold text-[var(--ink-primary)] transition-colors hover:border-[var(--brand)] hover:bg-[var(--bg-selected)] hover:text-[var(--brand)]"
+            >
+              <ArrowLeftIcon width={13} height={13} />
+              <span className="hidden sm:inline">返回队列</span>
+            </Link>
+            <span className="hidden text-[var(--border-strong)] sm:inline">/</span>
+            <span className="font-mono-num truncate text-[14px] font-bold text-[var(--ink-primary)]">
+              {caseDetail.screening_id}
+            </span>
+            <span className="hidden truncate text-[12.5px] text-[var(--ink-muted)] lg:inline">
+              受试者入组审核工作台
+            </span>
+          </div>
           <div className="flex flex-wrap items-center justify-end gap-1.5 sm:shrink-0 sm:flex-nowrap sm:gap-2">
             <input
               ref={fileInputRef}
@@ -346,7 +361,11 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
               {uploading ? "上传中…" : <><span className="hidden sm:inline">补充上传材料</span><span className="sm:hidden">补传</span></>}
             </Button>
             {activeRun && (
-              <Link href={`/reports?case=${encodeURIComponent(caseDetail.screening_id)}`}>
+              <Link
+                href={buildStudyHref("/reports", caseDetail.study_id, {
+                  case: caseDetail.screening_id,
+                })}
+              >
                 <Button variant="secondary" size="sm">
                   <span className="hidden md:inline">预览 / 导出报告</span>
                   <span className="md:hidden">报告</span>

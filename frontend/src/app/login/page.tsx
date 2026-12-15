@@ -12,7 +12,8 @@ type LoginTab = "email" | "quick";
 const SHOW_DEMO_ROLES = process.env.NODE_ENV === "development";
 
 const DEV_ACCOUNTS = [
-  { label: "项目管理员 · 沈默", email: "admin@huadong-ped.org", scope: "全项目 / 全部中心" },
+  { label: "机构管理员 · 沈默", email: "admin@huadong-ped.org", scope: "全机构 / 全部项目" },
+  { label: "项目经理 PM · 周岚", email: "zhoulan.pm@huadong-ped.org", scope: "全项目配置与监查" },
   { label: "Site 02 CRA · 林清", email: "linqing.cra@huadong-ped.org", scope: "Site 02 复核" },
   { label: "Site 02 CRC · 陈宁", email: "chenning.crc@huadong-ped.org", scope: "Site 02 原件可见" },
   { label: "独立审计员 · 顾衡", email: "auditor@huadong-ped.org", scope: "只读 / 禁看原件" },
@@ -21,8 +22,8 @@ const DEV_ACCOUNTS = [
 function LoginPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const rawNext = searchParams.get("next") ?? "/cases";
-  const safeNext = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/cases";
+  const rawNext = searchParams.get("next") ?? "/workspace";
+  const safeNext = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/workspace";
 
   const [tab, setTab] = useState<LoginTab>("email");
   const [lang, setLang] = useState<"zh" | "en">("zh");

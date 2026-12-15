@@ -19,12 +19,11 @@ from app.core.redis_client import get_redis
 from app.ingestion.events import cancel_case_key, mark_case_cancelled, sse_log_key
 from app.ingestion.storage import get_storage_service
 from app.projects.models import (
-    CriteriaVersion,
-    CriteriaVersionStatus,
     Site,
     Study,
     StudyRole,
 )
+from app.projects.portal_stats import build_studies_out
 from app.projects.schemas import (
     SiteCreate,
     SiteOut,
@@ -41,41 +40,8 @@ _MANAGE_ROLES = {StudyRole.ADMIN, StudyRole.PM}
 
 
 async def _load_study_out(db: AsyncSession, auth: AuthContext, study: Study) -> StudyOut:
-    sites_q = select(Site).where(Site.study_id == study.id).order_by(Site.code)
-    authorized_sites = auth.authorized_site_ids(study.id)
-    if authorized_sites is not None:
-        sites_q = sites_q.where(Site.id.in_(authorized_sites))
-    sites = list((await db.execute(sites_q)).scalars().all())
-
-    latest_pub = (
-        await db.execute(
-            select(CriteriaVersion)
-            .where(
-                CriteriaVersion.study_id == study.id,
-                CriteriaVersion.status == CriteriaVersionStatus.PUBLISHED.value,
-            )
-            .order_by(CriteriaVersion.published_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-
-    return StudyOut(
-        id=study.id,
-        code=study.code,
-        name=study.name,
-        strict_pii_redaction=study.strict_pii_redaction,
-        sites=[
-            SiteOut(
-                id=s.id,
-                code=s.code,
-                name=s.name,
-                coordinator_name=s.coordinator_name,
-            )
-            for s in sites
-        ],
-        active_version_label=latest_pub.version_label if latest_pub else None,
-        active_version_published_at=latest_pub.published_at if latest_pub else None,
-    )
+    items = await build_studies_out(db, auth, [study])
+    return items[0]
 
 
 @router.get("", response_model=list[StudyOut])
@@ -91,7 +57,7 @@ async def list_studies(
         query = query.where(Study.id.in_(allowed_study_ids))
 
     studies = list((await db.execute(query)).scalars().all())
-    return [await _load_study_out(db, auth, s) for s in studies]
+    return await build_studies_out(db, auth, studies)
 
 
 @router.post("", response_model=StudyOut, status_code=status.HTTP_201_CREATED)
@@ -110,6 +76,8 @@ async def create_study(
         org_id=auth.org.id,
         code=payload.code.strip(),
         name=payload.name.strip(),
+        sponsor_name=payload.sponsor_name.strip(),
+        principal_investigator=payload.principal_investigator.strip(),
         strict_pii_redaction=payload.strict_pii_redaction,
     )
     db.add(study)
@@ -162,6 +130,15 @@ async def update_study(
     if payload.name is not None and payload.name.strip() != study.name:
         study.name = payload.name.strip()
         changes.append(f"名称={study.name}")
+    if payload.sponsor_name is not None and payload.sponsor_name.strip() != study.sponsor_name:
+        study.sponsor_name = payload.sponsor_name.strip()
+        changes.append(f"申办方={study.sponsor_name or '未指定'}")
+    if (
+        payload.principal_investigator is not None
+        and payload.principal_investigator.strip() != study.principal_investigator
+    ):
+        study.principal_investigator = payload.principal_investigator.strip()
+        changes.append(f"牵头PI={study.principal_investigator or '未指定'}")
     if (
         payload.strict_pii_redaction is not None
         and payload.strict_pii_redaction != study.strict_pii_redaction
@@ -201,9 +178,7 @@ async def delete_study(
 
     study = (
         await db.execute(
-            select(Study)
-            .where(Study.id == study_id, Study.org_id == auth.org.id)
-            .with_for_update()
+            select(Study).where(Study.id == study_id, Study.org_id == auth.org.id).with_for_update()
         )
     ).scalar_one_or_none()
     if study is None:
@@ -279,6 +254,7 @@ async def create_site(
         code=payload.code.strip(),
         name=payload.name.strip(),
         coordinator_name=payload.coordinator_name.strip(),
+        principal_investigator=payload.principal_investigator.strip(),
     )
     db.add(site)
     try:
@@ -309,6 +285,7 @@ async def create_site(
         code=site.code,
         name=site.name,
         coordinator_name=site.coordinator_name,
+        principal_investigator=site.principal_investigator,
     )
 
 
@@ -337,6 +314,12 @@ async def update_site(
     ):
         site.coordinator_name = payload.coordinator_name.strip()
         changes.append(f"协调员={site.coordinator_name or '未指定'}")
+    if (
+        payload.principal_investigator is not None
+        and payload.principal_investigator.strip() != site.principal_investigator
+    ):
+        site.principal_investigator = payload.principal_investigator.strip()
+        changes.append(f"分中心PI={site.principal_investigator or '未指定'}")
 
     if changes:
         await record_audit_event(
@@ -360,6 +343,7 @@ async def update_site(
         code=site.code,
         name=site.name,
         coordinator_name=site.coordinator_name,
+        principal_investigator=site.principal_investigator,
     )
 
 

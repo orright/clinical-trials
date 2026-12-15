@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 import {
   CaseUploadDrawer,
@@ -29,6 +30,12 @@ import {
   getAuthSession,
   type ApiStudy,
 } from "@/lib/api-client";
+import {
+  buildStudyHref,
+  recordRecentStudy,
+  resolveStudyPi,
+  resolveStudyVersionLabel,
+} from "@/lib/portal-context";
 
 function mapApiCaseToRow(
   item: ApiCaseSummary,
@@ -76,9 +83,14 @@ function mapApiCaseToRow(
   };
 }
 
-export default function CasesDashboardPage() {
+function CasesDashboardInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlStudyId = searchParams.get("studyId") ?? "";
+
   const [loading, setLoading] = useState(true);
   const [liveError, setLiveError] = useState<string | null>(null);
+  const [unauthorizedStudy, setUnauthorizedStudy] = useState(false);
   const [studies, setStudies] = useState<ApiStudy[]>([]);
   const [activeStudyId, setActiveStudyId] = useState("");
   const [apiCases, setApiCases] = useState<ApiCaseSummary[]>([]);
@@ -103,7 +115,7 @@ export default function CasesDashboardPage() {
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
 
   const loadLiveCases = useCallback(
-    async (preferredStudyId?: string) => {
+    async (requestedStudyId: string) => {
       const session = getAuthSession();
       if (!session) {
         setStudies([]);
@@ -113,24 +125,42 @@ export default function CasesDashboardPage() {
       }
       setLoading(true);
       setLiveError(null);
+      setUnauthorizedStudy(false);
       try {
         const list = await fetchStudiesApi();
         setStudies(list);
-        const target =
-          (preferredStudyId ? list.find((s) => s.id === preferredStudyId) : undefined) ??
-          (activeStudyId ? list.find((s) => s.id === activeStudyId) : undefined) ??
-          list[0] ??
-          null;
-        if (!target) {
+
+        if (requestedStudyId) {
+          const matched = list.find((s) => s.id === requestedStudyId);
+          if (!matched) {
+            // Do NOT silently fall back to another study when explicit studyId is unauthorized
+            setUnauthorizedStudy(true);
+            setActiveStudyId("");
+            setApiCases([]);
+            return;
+          }
+          setActiveStudyId(matched.id);
+          setSelectedSiteId((prev) =>
+            matched.sites.some((s) => s.id === prev) ? prev : (matched.sites[0]?.id ?? ""),
+          );
+          recordRecentStudy(session.user.id, matched.id, "review");
+          setApiCases(await fetchStudyCasesApi(matched.id));
+          return;
+        }
+
+        const fallback = list[0] ?? null;
+        if (!fallback) {
           setActiveStudyId("");
           setApiCases([]);
           return;
         }
-        setActiveStudyId(target.id);
+        setActiveStudyId(fallback.id);
         setSelectedSiteId((prev) =>
-          target.sites.some((s) => s.id === prev) ? prev : (target.sites[0]?.id ?? ""),
+          fallback.sites.some((s) => s.id === prev) ? prev : (fallback.sites[0]?.id ?? ""),
         );
-        setApiCases(await fetchStudyCasesApi(target.id));
+        recordRecentStudy(session.user.id, fallback.id, "review");
+        router.replace(buildStudyHref("/cases", fallback.id));
+        setApiCases(await fetchStudyCasesApi(fallback.id));
       } catch (err) {
         setLiveError(
           err instanceof ApiError ? err.message : "无法读取后端案例列表，请确认后端 API 运行正常",
@@ -139,15 +169,22 @@ export default function CasesDashboardPage() {
         setLoading(false);
       }
     },
-    [activeStudyId],
+    [router],
   );
 
   useEffect(() => {
-    void loadLiveCases();
-    const onAuth = () => void loadLiveCases();
+    void loadLiveCases(urlStudyId);
+    const onAuth = () => void loadLiveCases(urlStudyId);
     window.addEventListener("cra-auth-changed", onAuth);
     return () => window.removeEventListener("cra-auth-changed", onAuth);
-  }, [loadLiveCases]);
+  }, [loadLiveCases, urlStudyId]);
+
+  const handleSwitchStudy = (nextStudyId: string) => {
+    if (!nextStudyId || nextStudyId === activeStudyId) return;
+    setSiteFilter("all");
+    setQueueNotice(null);
+    router.replace(buildStudyHref("/cases", nextStudyId));
+  };
 
   const refreshCasesSilent = useCallback(async () => {
     if (!activeStudyId || !getAuthSession()) return;
@@ -165,7 +202,8 @@ export default function CasesDashboardPage() {
   });
 
   const activeStudy = studies.find((s) => s.id === activeStudyId) ?? null;
-  const versionLabel = activeStudy?.active_version_label ?? "未发布标准";
+  const versionLabel = activeStudy ? resolveStudyVersionLabel(activeStudy) : "未发布标准";
+  const activePi = activeStudy ? resolveStudyPi(activeStudy) : "";
   const allRows: QueueRowItem[] = apiCases.map((c) =>
     mapApiCaseToRow(c, versionLabel, progressByCase[c.id]),
   );
@@ -224,7 +262,6 @@ export default function CasesDashboardPage() {
         }
       }
 
-      // Immediately close right drawer once files enter background parsing
       setUploadOpen(false);
       setSelectedFiles([]);
       setNewScreeningId("");
@@ -266,11 +303,17 @@ export default function CasesDashboardPage() {
   return (
     <AppShell
       fullHeight
+      studyContext={{
+        studies,
+        activeStudyId,
+        onSelectStudy: handleSwitchStudy,
+        portalTab: "review",
+      }}
       topBar={
         <>
           <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
-            <span className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
-              受试者入组审核
+            <span className="hidden truncate text-[14px] font-bold text-[var(--ink-primary)] xl:inline">
+              数据审核
             </span>
             <span className="font-mono-num hidden rounded-[var(--radius-sm)] bg-[var(--brand-soft)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--brand)] sm:inline">
               {versionLabel}
@@ -278,10 +321,10 @@ export default function CasesDashboardPage() {
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Link
-              href="/studies"
-              className="hidden h-8 items-center whitespace-nowrap rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-toolbar)] sm:inline-flex"
+              href={buildStudyHref("/studies", activeStudyId)}
+              className="hidden h-8 items-center whitespace-nowrap rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-toolbar)] lg:inline-flex"
             >
-              项目管理
+              项目标准
             </Link>
             <Button
               variant="primary"
@@ -301,154 +344,164 @@ export default function CasesDashboardPage() {
         </>
       }
     >
-      <div className="flex h-full flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-[12px] text-[var(--ink-secondary)] md:px-5">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-            <label className="inline-flex max-w-full items-center gap-1">
-              <span className="shrink-0 text-[var(--ink-muted)]">项目：</span>
-              {studies.length > 0 ? (
+      {unauthorizedStudy ? (
+        <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+          <div className="text-[15px] font-bold text-[var(--ink-primary)]">
+            无权访问指定试验项目或项目不存在
+          </div>
+          <p className="max-w-md text-[12.5px] text-[var(--ink-secondary)]">
+            为防止多项目跨单误操作，系统不会静默切换至其他项目。请返回项目 Portal 选择已授权的试验项目。
+          </p>
+          <Link href="/portal?tab=review">
+            <Button variant="primary" size="sm">
+              ← 返回项目 Portal
+            </Button>
+          </Link>
+        </div>
+      ) : (
+        <div className="flex h-full flex-col overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-[12px] text-[var(--ink-secondary)] md:px-5">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+              <label className="inline-flex items-center gap-1">
+                <span className="text-[var(--ink-muted)]">中心：</span>
                 <select
-                  value={activeStudyId}
-                  onChange={(e) => {
-                    setSiteFilter("all");
-                    void loadLiveCases(e.target.value);
-                  }}
-                  className="max-w-[230px] cursor-pointer truncate rounded bg-transparent font-medium text-[var(--ink-primary)] outline-none hover:text-[var(--brand)] sm:max-w-[380px]"
+                  value={siteFilter}
+                  onChange={(e) => setSiteFilter(e.target.value)}
+                  className="cursor-pointer rounded bg-transparent font-medium text-[var(--ink-primary)] outline-none hover:text-[var(--brand)]"
                 >
-                  {studies.map((s) => (
+                  <option value="all">全部授权中心</option>
+                  {(activeStudy?.sites ?? []).map((s) => (
                     <option key={s.id} value={s.id}>
                       [{s.code}] {s.name}
                     </option>
                   ))}
                 </select>
-              ) : (
-                <Link href="/studies" className="font-semibold text-[var(--brand)] hover:underline">
-                  尚未创建项目，去新建 →
-                </Link>
-              )}
-            </label>
-            <label className="inline-flex items-center gap-1">
-              <span className="text-[var(--ink-muted)]">中心：</span>
-              <select
-                value={siteFilter}
-                onChange={(e) => setSiteFilter(e.target.value)}
-                className="cursor-pointer rounded bg-transparent font-medium text-[var(--ink-primary)] outline-none hover:text-[var(--brand)]"
-              >
-                <option value="all">全部授权中心</option>
-                {(activeStudy?.sites ?? []).map((s) => (
-                  <option key={s.id} value={s.id}>
-                    [{s.code}] {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <span className="font-mono-num hidden text-[11.5px] text-[var(--ink-muted)] md:inline">
-            GCP 四级隔离 · 脱敏归档
-          </span>
-        </div>
-
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-3 py-3 md:px-5 md:py-4">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2">
-                <h1 className="text-[15px] font-bold text-[var(--ink-primary)] sm:text-[16px]">
-                  受试者
-                </h1>
-                <span className="font-mono-num rounded-[var(--radius-sm)] bg-[var(--bg-surface)] px-2 py-0.5 text-[12px] text-[var(--ink-muted)]">
-                  共 {allRows.length} 例
+              </label>
+              {activeStudy?.sponsor_name && (
+                <span className="hidden truncate md:inline">
+                  <span className="text-[var(--ink-muted)]">申办方：</span>
+                  <span className="font-medium text-[var(--ink-primary)]">
+                    {activeStudy.sponsor_name}
+                  </span>
                 </span>
-              </div>
+              )}
+              {activePi && (
+                <span className="hidden truncate lg:inline">
+                  <span className="text-[var(--ink-muted)]">PI：</span>
+                  <span className="font-medium text-[var(--ink-primary)]">{activePi}</span>
+                </span>
+              )}
+            </div>
+            <span className="font-mono-num hidden text-[11.5px] text-[var(--ink-muted)] md:inline">
+              GCP 四级隔离 · 脱敏归档
+            </span>
+          </div>
 
-              <div className="flex w-full flex-wrap items-center gap-2.5 text-[12px] text-[var(--ink-secondary)] sm:w-auto sm:gap-3">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 select-none">
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-3 py-3 md:px-5 md:py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-[15px] font-bold text-[var(--ink-primary)] sm:text-[16px]">
+                    受试者
+                  </h1>
+                  <span className="font-mono-num rounded-[var(--radius-sm)] bg-[var(--bg-surface)] px-2 py-0.5 text-[12px] text-[var(--ink-muted)]">
+                    共 {allRows.length} 例
+                  </span>
+                </div>
+
+                <div className="flex w-full flex-wrap items-center gap-2.5 text-[12px] text-[var(--ink-secondary)] sm:w-auto sm:gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 select-none">
+                    <input
+                      type="checkbox"
+                      checked={onlyPending}
+                      onChange={(e) => setOnlyPending(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-[var(--border-strong)] accent-[var(--brand)]"
+                    />
+                    <span>仅看待复核 / 待补材</span>
+                  </label>
+
+                  <Link
+                    href={buildStudyHref("/reports", activeStudyId)}
+                    className="hidden hover:text-[var(--brand)] sm:inline"
+                  >
+                    审核报表
+                  </Link>
+
                   <input
-                    type="checkbox"
-                    checked={onlyPending}
-                    onChange={(e) => setOnlyPending(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-[var(--border-strong)] accent-[var(--brand)]"
+                    type="search"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="搜索受试者编号"
+                    className="h-8 w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] focus:border-[var(--brand)] sm:w-44"
                   />
-                  <span>仅看待复核 / 待补材</span>
-                </label>
-
-                <Link href="/reports" className="hidden hover:text-[var(--brand)] sm:inline">
-                  导出汇总
-                </Link>
-
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="搜索受试者编号"
-                  className="h-8 w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] focus:border-[var(--brand)] sm:w-44"
-                />
+                </div>
               </div>
+
+              {liveError && (
+                <div className="mt-3 flex items-center justify-between rounded-[var(--radius-md)] bg-[var(--fail-bg)] px-3.5 py-2 text-[12px] font-semibold text-[var(--fail-ink)]">
+                  <span>{liveError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadLiveCases(activeStudyId)}
+                    className="cursor-pointer underline"
+                  >
+                    重新加载
+                  </button>
+                </div>
+              )}
+
+              {queueNotice && (
+                <div className="mt-3 flex items-center justify-between rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-surface)] px-3.5 py-2 text-[12px] text-[var(--ink-secondary)]">
+                  <span>{queueNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setQueueNotice(null)}
+                    className="cursor-pointer font-semibold text-[var(--brand)] hover:underline"
+                  >
+                    知道了
+                  </button>
+                </div>
+              )}
+
+              <CaseQueueTable
+                visibleCases={visibleCases}
+                totalCount={allRows.length}
+                liveMode
+                loading={loading}
+                onRequestDelete={(item) => {
+                  setPendingDelete(item);
+                  setDeleteReason("");
+                }}
+              />
             </div>
 
-            {liveError && (
-              <div className="mt-3 flex items-center justify-between rounded-[var(--radius-md)] bg-[var(--fail-bg)] px-3.5 py-2 text-[12px] font-semibold text-[var(--fail-ink)]">
-                <span>{liveError}</span>
-                <button
-                  type="button"
-                  onClick={() => void loadLiveCases(activeStudyId)}
-                  className="cursor-pointer underline"
-                >
-                  重新加载
-                </button>
-              </div>
-            )}
-
-            {queueNotice && (
-              <div className="mt-3 flex items-center justify-between rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-surface)] px-3.5 py-2 text-[12px] text-[var(--ink-secondary)]">
-                <span>{queueNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setQueueNotice(null)}
-                  className="cursor-pointer font-semibold text-[var(--brand)] hover:underline"
-                >
-                  知道了
-                </button>
-              </div>
-            )}
-
-            <CaseQueueTable
-              visibleCases={visibleCases}
-              totalCount={allRows.length}
+            <CaseUploadDrawer
+              open={uploadOpen}
+              onClose={() => setUploadOpen(false)}
               liveMode
-              loading={loading}
-              onRequestDelete={(item) => {
-                setPendingDelete(item);
-                setDeleteReason("");
+              sites={activeStudy?.sites ?? []}
+              selectedSiteId={selectedSiteId}
+              onSiteChange={setSelectedSiteId}
+              screeningId={newScreeningId}
+              onScreeningIdChange={(v) => {
+                setNewScreeningId(v);
+                if (uploadError) setUploadError(null);
               }}
+              icfDate={icfDate}
+              onIcfDateChange={setIcfDate}
+              screeningDate={screeningDate}
+              onScreeningDateChange={setScreeningDate}
+              selectedFiles={selectedFiles}
+              onFilesChange={setSelectedFiles}
+              submitting={submitting}
+              uploadProgress={uploadProgress}
+              error={uploadError}
+              feedback={uploadFeedback}
+              onSubmit={() => void handleCreateCase()}
             />
           </div>
-
-          <CaseUploadDrawer
-            open={uploadOpen}
-            onClose={() => setUploadOpen(false)}
-            liveMode
-            sites={activeStudy?.sites ?? []}
-            selectedSiteId={selectedSiteId}
-            onSiteChange={setSelectedSiteId}
-            screeningId={newScreeningId}
-            onScreeningIdChange={(v) => {
-              setNewScreeningId(v);
-              if (uploadError) setUploadError(null);
-            }}
-            icfDate={icfDate}
-            onIcfDateChange={setIcfDate}
-            screeningDate={screeningDate}
-            onScreeningDateChange={setScreeningDate}
-            selectedFiles={selectedFiles}
-            onFilesChange={setSelectedFiles}
-            submitting={submitting}
-            uploadProgress={uploadProgress}
-            error={uploadError}
-            feedback={uploadFeedback}
-            onSubmit={() => void handleCreateCase()}
-          />
         </div>
-      </div>
+      )}
 
       {pendingDelete && (
         <DeleteCaseConfirmModal
@@ -467,5 +520,19 @@ export default function CasesDashboardPage() {
         />
       )}
     </AppShell>
+  );
+}
+
+export default function CasesDashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
+          正在加载受试者队列…
+        </div>
+      }
+    >
+      <CasesDashboardInner />
+    </Suspense>
   );
 }

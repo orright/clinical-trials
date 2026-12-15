@@ -125,6 +125,8 @@ export async function updateOrgUserApi(
 export async function createStudyApi(payload: {
   code: string;
   name: string;
+  sponsor_name?: string;
+  principal_investigator?: string;
   strict_pii_redaction: boolean;
 }): Promise<ApiStudy> {
   return apiFetch<ApiStudy>("/studies", {
@@ -135,7 +137,12 @@ export async function createStudyApi(payload: {
 
 export async function updateStudyApi(
   studyId: string,
-  payload: { name?: string; strict_pii_redaction?: boolean },
+  payload: {
+    name?: string;
+    sponsor_name?: string;
+    principal_investigator?: string;
+    strict_pii_redaction?: boolean;
+  },
 ): Promise<ApiStudy> {
   return apiFetch<ApiStudy>(`/studies/${studyId}`, {
     method: "PATCH",
@@ -151,7 +158,12 @@ export async function deleteStudyApi(studyId: string): Promise<ApiStudyDeleteRec
 
 export async function createSiteApi(
   studyId: string,
-  payload: { code: string; name: string; coordinator_name: string },
+  payload: {
+    code: string;
+    name: string;
+    coordinator_name: string;
+    principal_investigator?: string;
+  },
 ): Promise<ApiSite> {
   return apiFetch<ApiSite>(`/studies/${studyId}/sites`, {
     method: "POST",
@@ -162,7 +174,11 @@ export async function createSiteApi(
 export async function updateSiteApi(
   studyId: string,
   siteId: string,
-  payload: { name?: string; coordinator_name?: string },
+  payload: {
+    name?: string;
+    coordinator_name?: string;
+    principal_investigator?: string;
+  },
 ): Promise<ApiSite> {
   return apiFetch<ApiSite>(`/studies/${studyId}/sites/${siteId}`, {
     method: "PATCH",
