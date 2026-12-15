@@ -8,8 +8,8 @@ import {
   grantStudyMembershipApi,
   revokeStudyMembershipApi,
   updateSiteApi,
-  type ApiOrgUser,
   type ApiStudyMembership,
+  type ApiTenantUser,
   type StudyRoleCode,
 } from "@/lib/api-admin";
 import { ApiError, type ApiSite, type ApiStudy } from "@/lib/api-client";
@@ -37,9 +37,11 @@ export function StudySitesPanel({
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [coord, setCoord] = useState("");
+  const [sitePi, setSitePi] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editCoord, setEditCoord] = useState("");
+  const [editSitePi, setEditSitePi] = useState("");
   const [saving, setSaving] = useState(false);
 
   const handleCreate = async () => {
@@ -53,10 +55,12 @@ export function StudySitesPanel({
         code: code.trim(),
         name: name.trim(),
         coordinator_name: coord.trim(),
+        principal_investigator: sitePi.trim(),
       });
       setCode("");
       setName("");
       setCoord("");
+      setSitePi("");
       setCreating(false);
       await onChanged();
       onNotice("已新增研究中心并写入审计日志");
@@ -74,6 +78,7 @@ export function StudySitesPanel({
       await updateSiteApi(study.id, site.id, {
         name: editName.trim(),
         coordinator_name: editCoord.trim(),
+        principal_investigator: editSitePi.trim(),
       });
       setEditingId(null);
       await onChanged();
@@ -103,7 +108,7 @@ export function StudySitesPanel({
 
       {creating && (
         <div className="rounded-[var(--radius-md)] border border-[var(--brand)]/35 bg-[var(--bg-toolbar)]/70 p-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-[12px]">
               <span className="text-[var(--ink-secondary)]">中心编号 *</span>
               <input
@@ -121,6 +126,16 @@ export function StudySitesPanel({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="如 华南儿童医院血液科"
+                className="mt-1 h-8 w-full rounded border border-[var(--border-strong)] bg-white px-2.5"
+              />
+            </label>
+            <label className="text-[12px]">
+              <span className="text-[var(--ink-secondary)]">分中心主要研究员（PI）</span>
+              <input
+                type="text"
+                value={sitePi}
+                onChange={(e) => setSitePi(e.target.value)}
+                placeholder="选填（为空回退牵头 PI）"
                 className="mt-1 h-8 w-full rounded border border-[var(--border-strong)] bg-white px-2.5"
               />
             </label>
@@ -152,16 +167,17 @@ export function StudySitesPanel({
         <table className="w-full border-collapse text-left text-[12.5px]">
           <thead>
             <tr className="border-b border-[var(--border)] bg-[var(--bg-toolbar)] text-[var(--ink-muted)]">
-              <th className="w-32 px-3.5 py-2.5 font-semibold">中心编号</th>
+              <th className="w-28 px-3.5 py-2.5 font-semibold">中心编号</th>
               <th className="px-3.5 py-2.5 font-semibold">研究中心名称</th>
-              <th className="w-40 px-3.5 py-2.5 font-semibold">协调员</th>
+              <th className="w-40 px-3.5 py-2.5 font-semibold">分中心 PI</th>
+              <th className="w-36 px-3.5 py-2.5 font-semibold">协调员 (CRC)</th>
               <th className="w-28 px-3.5 py-2.5 text-right font-semibold">操作</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border-subtle)]">
             {study.sites.length === 0 ? (
               <tr>
-                <td colSpan={4} className="py-8 text-center text-[var(--ink-muted)]">
+                <td colSpan={5} className="py-8 text-center text-[var(--ink-muted)]">
                   该项目尚未添加研究中心，点击右上角「+ 新增研究中心」开始配置
                 </td>
               </tr>
@@ -183,6 +199,19 @@ export function StudySitesPanel({
                         />
                       ) : (
                         <span className="font-medium text-[var(--ink-primary)]">{site.name}</span>
+                      )}
+                    </td>
+                    <td className="px-3.5 py-2.5 text-[var(--ink-secondary)]">
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          value={editSitePi}
+                          onChange={(e) => setEditSitePi(e.target.value)}
+                          placeholder="留空回退牵头 PI"
+                          className="h-7 w-full rounded border border-[var(--border-strong)] px-2"
+                        />
+                      ) : (
+                        site.principal_investigator || "跟随牵头 PI"
                       )}
                     </td>
                     <td className="px-3.5 py-2.5 text-[var(--ink-secondary)]">
@@ -223,6 +252,7 @@ export function StudySitesPanel({
                             setEditingId(site.id);
                             setEditName(site.name);
                             setEditCoord(site.coordinator_name);
+                            setEditSitePi(site.principal_investigator ?? "");
                           }}
                           className="cursor-pointer font-semibold text-[var(--brand)] hover:underline"
                         >
@@ -244,7 +274,7 @@ export function StudySitesPanel({
 export function StudyMembershipsPanel({
   study,
   memberships,
-  orgUsers,
+  tenantUsers,
   canManage,
   onChanged,
   onNotice,
@@ -252,7 +282,7 @@ export function StudyMembershipsPanel({
 }: {
   study: ApiStudy;
   memberships: ApiStudyMembership[];
-  orgUsers: ApiOrgUser[];
+  tenantUsers: ApiTenantUser[];
   canManage: boolean;
   onChanged: () => Promise<void>;
   onNotice: (msg: string) => void;
@@ -268,7 +298,7 @@ export function StudyMembershipsPanel({
 
   const handleGrant = async () => {
     if (!userId) {
-      onError("请先选择机构成员");
+      onError("请先选择租户成员");
       return;
     }
     setSaving(true);
@@ -313,14 +343,14 @@ export function StudyMembershipsPanel({
         <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-toolbar)]/70 p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="text-[12px]">
-              <span className="text-[var(--ink-secondary)]">选择机构成员 *</span>
+              <span className="text-[var(--ink-secondary)]">选择租户成员 *</span>
               <select
                 value={userId}
                 onChange={(e) => setUserId(e.target.value)}
                 className="mt-1 h-8 w-full rounded border border-[var(--border-strong)] bg-white px-2"
               >
                 <option value="">请选择成员…</option>
-                {orgUsers
+                {tenantUsers
                   .filter((u) => u.is_active)
                   .map((u) => (
                     <option key={u.id} value={u.id}>

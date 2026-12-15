@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import type { DiscrepancyQuery } from "@/lib/clinical-store";
 
 interface RunCompareModalProps {
   open: boolean;
@@ -109,7 +108,6 @@ interface ReturnForInfoModalProps {
   onConfirm: (items: string[], comment: string) => void;
   caseId: string;
   exc05Pending: boolean;
-  queries: DiscrepancyQuery[];
 }
 
 export function ReturnForInfoModal({
@@ -118,17 +116,12 @@ export function ReturnForInfoModal({
   onConfirm,
   caseId,
   exc05Pending,
-  queries,
 }: ReturnForInfoModalProps) {
   const presets = [
     ...(exc05Pending
       ? ["EXC-05：头孢哌酮舒巴坦停药证明及 PI 合并用药确认"]
       : []),
     "EXC-12：筛选前 28 天其他临床试验参与史研究者问诊记录",
-    "源文档 Query：更正住院病程 P14“2岁女童”性别笔误",
-    ...queries
-      .filter((q) => !q.text.includes("2岁女童"))
-      .map((q) => `${q.id}：${q.text}`),
   ];
 
   const [selected, setSelected] = useState<string[]>(presets);
@@ -141,9 +134,9 @@ export function ReturnForInfoModal({
         exc05Pending
           ? [
               "EXC-05：头孢哌酮舒巴坦停药证明及 PI 合并用药确认",
-              "源文档 Query：更正住院病程 P14“2岁女童”性别笔误",
+              "EXC-12：筛选前 28 天其他临床试验参与史研究者问诊记录",
             ]
-          : ["源文档 Query：更正住院病程 P14“2岁女童”性别笔误"],
+          : ["EXC-12：筛选前 28 天其他临床试验参与史研究者问诊记录"],
       );
       setError(null);
     }

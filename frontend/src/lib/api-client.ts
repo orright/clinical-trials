@@ -12,11 +12,12 @@ export interface ApiMembership {
 
 export interface ApiUserProfile {
   id: string;
-  org_id: string;
-  org_name: string;
+  tenant_id: string;
+  tenant_name: string;
+  tenant_code?: string;
   email: string;
   full_name: string;
-  is_org_admin: boolean;
+  is_tenant_admin: boolean;
   role_label: string;
   memberships: ApiMembership[];
 }
@@ -31,16 +32,37 @@ export interface ApiSite {
   code: string;
   name: string;
   coordinator_name: string;
+  principal_investigator?: string;
+}
+
+export interface ApiStudyCaseStats {
+  total_cases: number;
+  pending_cases: number;
+  in_review_cases: number;
+  reviewed_cases: number;
+  report_ready_cases: number;
+  latest_report_at: string | null;
+  latest_activity_at: string | null;
 }
 
 export interface ApiStudy {
   id: string;
   code: string;
   name: string;
+  tenant_name?: string;
+  tenant_code?: string;
+  sponsor_name?: string;
+  principal_investigator?: string;
+  display_pi?: string;
   strict_pii_redaction: boolean;
   sites: ApiSite[];
   active_version_label: string | null;
+  active_protocol_version?: string | null;
   active_version_published_at: string | null;
+  case_stats?: ApiStudyCaseStats;
+  user_roles?: string[];
+  is_study_wide_scope?: boolean;
+  has_unredacted_pii_access?: boolean;
 }
 
 export interface ApiCriterion {
@@ -67,6 +89,7 @@ export interface ApiAuditLog {
   id: string;
   event_code: string;
   created_at: string;
+  study_id?: string | null;
   actor_name: string;
   actor_role: string;
   action_code: string;
@@ -291,10 +314,12 @@ export async function deleteCriteriaVersionApi(
 export async function fetchAuditLogsApi(params: {
   keyword?: string;
   role?: string;
+  studyId?: string;
 }): Promise<ApiAuditLog[]> {
   const sp = new URLSearchParams();
   if (params.keyword?.trim()) sp.set("keyword", params.keyword.trim());
   if (params.role && params.role !== "all") sp.set("role", params.role);
+  if (params.studyId?.trim()) sp.set("study_id", params.studyId.trim());
   const qs = sp.toString();
   return apiFetch<ApiAuditLog[]>(`/audit/logs${qs ? `?${qs}` : ""}`);
 }
@@ -329,10 +354,12 @@ async function apiFetchText(
 export async function downloadAuditCsvApi(params: {
   keyword?: string;
   role?: string;
+  studyId?: string;
 }): Promise<string> {
   const sp = new URLSearchParams();
   if (params.keyword?.trim()) sp.set("keyword", params.keyword.trim());
   if (params.role && params.role !== "all") sp.set("role", params.role);
+  if (params.studyId?.trim()) sp.set("study_id", params.studyId.trim());
   const qs = sp.toString();
   return apiFetchText(`/audit/logs/export.csv${qs ? `?${qs}` : ""}`);
 }

@@ -5,7 +5,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from app.auth.models import Organization, User
+from app.auth.models import Tenant, User
 from app.auth.security import hash_password
 from app.core.database import AsyncSessionLocal, engine
 from app.main import app
@@ -17,24 +17,24 @@ async def dispose_engine_per_test() -> None:
     await engine.dispose()
 
 
-async def _create_org_and_user(
+async def _create_tenant_and_user(
     prefix: str,
     password: str,
     *,
-    is_org_admin: bool = False,
+    is_tenant_admin: bool = False,
 ) -> tuple[uuid.UUID, uuid.UUID, str]:
     suffix = uuid.uuid4().hex[:8]
     email = f"{prefix}-{suffix}@synthetic-test.local"
     async with AsyncSessionLocal() as db:
-        org = Organization(code=f"ORG-{prefix}-{suffix}", name=f"测试机构-{suffix}")
+        org = Tenant(code=f"ORG-{prefix}-{suffix}", name=f"测试租户-{suffix}")
         db.add(org)
         await db.flush()
         user = User(
-            org_id=org.id,
+            tenant_id=org.id,
             email=email,
             full_name=f"测试员{suffix[:4]}",
             password_hash=hash_password(password),
-            is_org_admin=is_org_admin,
+            is_tenant_admin=is_tenant_admin,
         )
         db.add(user)
         await db.commit()
@@ -42,7 +42,7 @@ async def _create_org_and_user(
 
 
 async def _add_user_in_org(
-    org_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     prefix: str,
     password: str,
 ) -> tuple[uuid.UUID, str]:
@@ -50,11 +50,11 @@ async def _add_user_in_org(
     email = f"{prefix}-{suffix}@synthetic-test.local"
     async with AsyncSessionLocal() as db:
         user = User(
-            org_id=org_id,
+            tenant_id=tenant_id,
             email=email,
             full_name=f"成员{suffix[:4]}",
             password_hash=hash_password(password),
-            is_org_admin=False,
+            is_tenant_admin=False,
         )
         db.add(user)
         await db.commit()
@@ -69,7 +69,7 @@ async def _login(client: AsyncClient, email: str, password: str) -> str:
 
 async def test_auth_login_refresh_rotation_logout_and_lockout() -> None:
     pw = "SyntheticPass!2026"
-    _, _, email = await _create_org_and_user("auth", pw, is_org_admin=True)
+    _, _, email = await _create_tenant_and_user("auth", pw, is_tenant_admin=True)
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -116,7 +116,7 @@ async def test_auth_login_refresh_rotation_logout_and_lockout() -> None:
         assert logout_resp.status_code == 204
 
     # Lockout after 5 consecutive failures
-    _, _, lock_email = await _create_org_and_user("lock", pw, is_org_admin=False)
+    _, _, lock_email = await _create_tenant_and_user("lock", pw, is_tenant_admin=False)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         for _ in range(5):
             r = await client.post(
@@ -129,8 +129,8 @@ async def test_auth_login_refresh_rotation_logout_and_lockout() -> None:
 
 async def test_four_level_rbac_cross_org_cross_site_and_auditor_pii_invariant() -> None:
     pw = "SyntheticPass!2026"
-    org_a, _, admin_a_email = await _create_org_and_user("orga", pw, is_org_admin=True)
-    _, _, admin_b_email = await _create_org_and_user("orgb", pw, is_org_admin=True)
+    org_a, _, admin_a_email = await _create_tenant_and_user("orga", pw, is_tenant_admin=True)
+    _, _, admin_b_email = await _create_tenant_and_user("orgb", pw, is_tenant_admin=True)
 
     crc_s1_id, crc_s1_email = await _add_user_in_org(org_a, "crc1", pw)
     crc_s2_id, crc_s2_email = await _add_user_in_org(org_a, "crc2", pw)
@@ -186,7 +186,7 @@ async def test_four_level_rbac_cross_org_cross_site_and_auditor_pii_invariant() 
         async with AsyncSessionLocal() as db:
             db.add(
                 StudyMembership(
-                    org_id=org_a,
+                    tenant_id=org_a,
                     user_id=auditor_id,
                     study_id=uuid.UUID(study_id),
                     site_id=None,
@@ -258,7 +258,7 @@ async def test_four_level_rbac_cross_org_cross_site_and_auditor_pii_invariant() 
 
 async def test_immutable_criteria_versions_json_import_and_append_only_audit_trigger() -> None:
     pw = "SyntheticPass!2026"
-    _, _, admin_email = await _create_org_and_user("crit", pw, is_org_admin=True)
+    _, _, admin_email = await _create_tenant_and_user("crit", pw, is_tenant_admin=True)
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:

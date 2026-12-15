@@ -3,9 +3,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.audit.router import router as audit_router
-from app.auth.org_directory_router import directory_router as org_directory_router
-from app.auth.org_router import router as org_router
 from app.auth.router import router as auth_router
+from app.auth.tenant_directory_router import directory_router as tenant_directory_router
+from app.auth.tenant_router import router as tenant_router
 from app.cases.documents_router import router as case_documents_router
 from app.cases.router import router as cases_router
 from app.core.config import get_settings
@@ -38,8 +38,8 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(auth_router, prefix=settings.api_prefix)
-    app.include_router(org_router, prefix=settings.api_prefix)
-    app.include_router(org_directory_router, prefix=settings.api_prefix)
+    app.include_router(tenant_router, prefix=settings.api_prefix)
+    app.include_router(tenant_directory_router, prefix=settings.api_prefix)
     app.include_router(projects_router, prefix=settings.api_prefix)
     app.include_router(memberships_router, prefix=settings.api_prefix)
     app.include_router(criteria_router, prefix=settings.api_prefix)

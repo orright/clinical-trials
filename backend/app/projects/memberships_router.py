@@ -6,15 +6,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import record_audit_event
-from app.auth.deps import AuthContext, ensure_study_access, get_auth_context
+from app.auth.deps import AuthContext, ensure_study_access, get_auth_context, require_tenant_admin
 from app.auth.models import User
 from app.core.database import get_db
 from app.projects.models import Site, StudyMembership, StudyRole
 from app.projects.schemas import MembershipCreate, MembershipDetailOut, MembershipGrantOut
 
 router = APIRouter(prefix="/studies/{study_id}/memberships", tags=["study-memberships"])
-
-_MANAGE_ROLES = {StudyRole.ADMIN, StudyRole.PM}
 
 
 @router.get("", response_model=list[MembershipDetailOut])
@@ -23,9 +21,8 @@ async def list_study_memberships(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[MembershipDetailOut]:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可查阅项目成员权限")
+    study = await ensure_study_access(db, auth, study_id)
     rows = list(
         (
             await db.execute(
@@ -80,9 +77,8 @@ async def grant_membership(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> MembershipGrantOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可分配项目成员权限")
+    study = await ensure_study_access(db, auth, study_id)
 
     if payload.role == StudyRole.AUDITOR and payload.unredacted_pii_view:
         raise HTTPException(
@@ -90,11 +86,11 @@ async def grant_membership(
             detail="审计员角色永久禁止授予未脱敏患者原件查看权限",
         )
 
-    is_study_admin = auth.user.is_org_admin or any(
+    is_study_admin = auth.user.is_tenant_admin or any(
         m.site_id is None and m.role == StudyRole.ADMIN.value
         for m in auth.memberships_for_study(study.id)
     )
-    if not auth.user.is_org_admin and payload.user_id == auth.user.id:
+    if not auth.user.is_tenant_admin and payload.user_id == auth.user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="禁止为本人分配或提升项目权限",
@@ -102,17 +98,17 @@ async def grant_membership(
     if payload.role == StudyRole.ADMIN and not is_study_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅机构管理员或项目管理员可授予项目管理员角色",
+            detail="仅租户管理员或项目管理员可授予项目管理员角色",
         )
     if payload.unredacted_pii_view and not is_study_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅机构管理员或项目管理员可授予未脱敏原件查看权限",
+            detail="仅租户管理员或项目管理员可授予未脱敏原件查看权限",
         )
 
     target_user = await db.get(User, payload.user_id)
-    if target_user is None or target_user.org_id != auth.org.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标用户不在当前机构")
+    if target_user is None or target_user.tenant_id != auth.tenant.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标用户不在当前租户")
 
     if payload.site_id is not None:
         site = await db.get(Site, payload.site_id)
@@ -146,7 +142,7 @@ async def grant_membership(
         )
 
     membership = StudyMembership(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         user_id=target_user.id,
         study_id=study.id,
         site_id=payload.site_id,
@@ -165,7 +161,7 @@ async def grant_membership(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         site_id=payload.site_id,
         actor_user_id=auth.user.id,
@@ -197,14 +193,13 @@ async def revoke_membership(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可撤销项目成员权限")
+    study = await ensure_study_access(db, auth, study_id)
     membership = await db.get(StudyMembership, membership_id)
     if membership is None or membership.study_id != study.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="成员权限记录不存在")
 
-    is_study_admin = auth.user.is_org_admin or any(
+    is_study_admin = auth.user.is_tenant_admin or any(
         m.site_id is None and m.role == StudyRole.ADMIN.value
         for m in auth.memberships_for_study(study.id)
     )
@@ -213,9 +208,9 @@ async def revoke_membership(
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅机构管理员或项目管理员可撤销管理员角色或未脱敏原件权限",
+            detail="仅租户管理员或项目管理员可撤销管理员角色或未脱敏原件权限",
         )
-    if not auth.user.is_org_admin and membership.user_id == auth.user.id:
+    if not auth.user.is_tenant_admin and membership.user_id == auth.user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="禁止自行变更本人项目权限",
@@ -229,7 +224,7 @@ async def revoke_membership(
     await db.delete(membership)
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         site_id=site_id,
         actor_user_id=auth.user.id,

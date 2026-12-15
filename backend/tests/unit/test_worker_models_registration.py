@@ -8,7 +8,7 @@ def test_standalone_worker_import_resolves_all_foreign_keys() -> None:
         "import app.worker; "
         "from app.core.database import Base; "
         "names = [t.name for t in Base.metadata.sorted_tables]; "
-        "assert 'organizations' in names and 'audit_logs' in names and 'users' in names, names"
+        "assert 'tenants' in names and 'audit_logs' in names and 'users' in names, names"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],

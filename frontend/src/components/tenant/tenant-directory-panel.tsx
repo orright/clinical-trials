@@ -4,19 +4,19 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
-  createOrgApi,
-  deleteOrgApi,
-  type ApiOrgDirectoryItem,
+  createTenantApi,
+  deleteTenantApi,
+  type ApiTenantDirectoryItem,
 } from "@/lib/api-admin";
 import { ApiError } from "@/lib/api-client";
 
-export function OrgDirectoryPanel({
-  orgs,
+export function TenantDirectoryPanel({
+  tenants,
   onReload,
   onNotice,
   onError,
 }: {
-  orgs: ApiOrgDirectoryItem[];
+  tenants: ApiTenantDirectoryItem[];
   onReload: () => Promise<void>;
   onNotice: (msg: string) => void;
   onError: (msg: string) => void;
@@ -28,12 +28,12 @@ export function OrgDirectoryPanel({
   const [adminName, setAdminName] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState<ApiOrgDirectoryItem | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<ApiTenantDirectoryItem | null>(null);
   const [busy, setBusy] = useState(false);
 
   const handleCreate = async () => {
     if (code.trim().length < 2 || name.trim().length < 2) {
-      onError("请填写至少 2 个字符的机构编号与机构名称");
+      onError("请填写至少 2 个字符的租户编号与租户名称");
       return;
     }
     if (withAdmin && (!adminName.trim() || !adminEmail.trim() || adminPassword.length < 8)) {
@@ -42,7 +42,7 @@ export function OrgDirectoryPanel({
     }
     setBusy(true);
     try {
-      const created = await createOrgApi({
+      const created = await createTenantApi({
         code: code.trim(),
         name: name.trim(),
         ...(withAdmin
@@ -62,25 +62,25 @@ export function OrgDirectoryPanel({
       setAdminPassword("");
       await onReload();
       onNotice(
-        `已新增机构 [${created.code}] ${created.name}` +
-          (created.user_count > 0 ? "，并创建了该机构的初始管理员账号" : ""),
+        `已新增租户 [${created.code}] ${created.name}` +
+          (created.user_count > 0 ? "，并创建了该租户的初始管理员账号" : ""),
       );
     } catch (err) {
-      onError(err instanceof ApiError ? err.message : "新增机构失败");
+      onError(err instanceof ApiError ? err.message : "新增租户失败");
     } finally {
       setBusy(false);
     }
   };
 
-  const handleDelete = async (target: ApiOrgDirectoryItem) => {
+  const handleDelete = async (target: ApiTenantDirectoryItem) => {
     setBusy(true);
     try {
-      await deleteOrgApi(target.id);
+      await deleteTenantApi(target.id);
       setConfirmDelete(null);
       await onReload();
-      onNotice(`已删除机构 [${target.code}] ${target.name}，并写入只追加审计日志`);
+      onNotice(`已删除租户 [${target.code}] ${target.name}，并写入只追加审计日志`);
     } catch (err) {
-      onError(err instanceof ApiError ? err.message : "删除机构失败");
+      onError(err instanceof ApiError ? err.message : "删除租户失败");
     } finally {
       setBusy(false);
     }
@@ -91,10 +91,10 @@ export function OrgDirectoryPanel({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-5 py-3.5">
         <div>
           <h3 className="text-[14px] font-bold text-[var(--ink-primary)]">
-            平台机构目录（{orgs.length}）
+            平台租户目录（{tenants.length}）
           </h3>
           <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
-            支持新增独立租户机构及清理尚无项目与审计留痕的空机构
+            支持新增独立租户及清理尚无项目与审计留痕的空租户
           </p>
         </div>
         <Button
@@ -102,7 +102,7 @@ export function OrgDirectoryPanel({
           size="sm"
           onClick={() => setCreateOpen((prev) => !prev)}
         >
-          {createOpen ? "收起表单" : "+ 新增机构"}
+          {createOpen ? "收起表单" : "+ 新增租户"}
         </Button>
       </div>
 
@@ -110,22 +110,22 @@ export function OrgDirectoryPanel({
         <div className="border-b border-[var(--border)] bg-[var(--bg-toolbar)]/50 p-5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="text-[12px]">
-              <span className="text-[var(--ink-secondary)]">机构编号 *</span>
+              <span className="text-[var(--ink-secondary)]">租户编号 *</span>
               <input
                 type="text"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
-                placeholder="例如：ORG-002"
+                placeholder="例如：TENANT-002"
                 className="mt-1 h-9 w-full rounded border border-[var(--border-strong)] bg-white px-3"
               />
             </label>
             <label className="text-[12px] sm:col-span-2">
-              <span className="text-[var(--ink-secondary)]">机构名称 *</span>
+              <span className="text-[var(--ink-secondary)]">租户名称 *</span>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例如：复旦大学附属儿科临床研究中心"
+                placeholder="例如：星海医药研发（上海）有限公司"
                 className="mt-1 h-9 w-full rounded border border-[var(--border-strong)] bg-white px-3"
               />
             </label>
@@ -137,7 +137,7 @@ export function OrgDirectoryPanel({
               checked={withAdmin}
               onChange={(e) => setWithAdmin(e.target.checked)}
             />
-            <span>同步创建该机构的初始管理员账号（选填）</span>
+            <span>同步创建该租户的初始管理员账号（选填）</span>
           </label>
 
           {withAdmin && (
@@ -158,7 +158,7 @@ export function OrgDirectoryPanel({
                   type="email"
                   value={adminEmail}
                   onChange={(e) => setAdminEmail(e.target.value)}
-                  placeholder="admin@org-002.org"
+                  placeholder="admin@tenant-002.com"
                   className="mt-1 h-9 w-full rounded border border-[var(--border-strong)] bg-white px-3"
                 />
               </label>
@@ -185,7 +185,7 @@ export function OrgDirectoryPanel({
               disabled={busy}
               onClick={() => void handleCreate()}
             >
-              {busy ? "创建中…" : "确认新增机构"}
+              {busy ? "创建中…" : "确认新增租户"}
             </Button>
           </div>
         </div>
@@ -194,7 +194,7 @@ export function OrgDirectoryPanel({
       {confirmDelete && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--fail-border)] bg-[var(--fail-bg)] px-5 py-3 text-[12.5px]">
           <span className="font-semibold text-[var(--fail-ink)]">
-            确认删除机构 [{confirmDelete.code}] {confirmDelete.name}？此操作不可撤销。
+            确认删除租户 [{confirmDelete.code}] {confirmDelete.name}？此操作不可撤销。
           </span>
           <div className="flex items-center gap-2">
             <Button
@@ -221,15 +221,15 @@ export function OrgDirectoryPanel({
         <table className="w-full border-collapse text-left text-[12.5px]">
           <thead>
             <tr className="border-b border-[var(--border)] bg-[var(--bg-toolbar)] text-[var(--ink-muted)]">
-              <th className="px-4 py-2.5 font-semibold">机构编号</th>
-              <th className="px-4 py-2.5 font-semibold">机构名称</th>
+              <th className="px-4 py-2.5 font-semibold">租户编号</th>
+              <th className="px-4 py-2.5 font-semibold">租户名称</th>
               <th className="px-4 py-2.5 font-semibold">成员 / 项目 / 中心 / 案例</th>
               <th className="px-4 py-2.5 font-semibold">创建日期</th>
               <th className="px-4 py-2.5 text-right font-semibold">操作</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border-subtle)]">
-            {orgs.map((item) => (
+            {tenants.map((item) => (
               <tr key={item.id} className="hover:bg-[var(--bg-toolbar)]/40">
                 <td className="font-mono-num whitespace-nowrap px-4 py-2.5 font-bold text-[var(--ink-primary)]">
                   {item.code}
@@ -251,7 +251,7 @@ export function OrgDirectoryPanel({
                 </td>
                 <td className="whitespace-nowrap px-4 py-2.5 text-right">
                   {item.is_current ? (
-                    <span className="text-[11.5px] text-[var(--ink-muted)]">当前机构不可删</span>
+                    <span className="text-[11.5px] text-[var(--ink-muted)]">当前租户不可删</span>
                   ) : (
                     <button
                       type="button"
@@ -259,7 +259,7 @@ export function OrgDirectoryPanel({
                       onClick={() => setConfirmDelete(item)}
                       className="cursor-pointer font-medium text-[var(--fail-ink)] hover:underline disabled:opacity-50"
                     >
-                      删除机构
+                      删除租户
                     </button>
                   )}
                 </td>

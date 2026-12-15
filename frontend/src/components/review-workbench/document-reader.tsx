@@ -303,15 +303,6 @@ export function DocumentReader({
                     过敏史：无；近 1 个月无活疫苗接种史。
                   </p>
                 </div>
-
-                <div className="rounded-[var(--radius-md)] border border-[var(--alert-border)] bg-[var(--alert-bg)] p-3">
-                  <div className="text-[12px] font-semibold text-[var(--alert-ink)]">
-                    [P14 · 源文档口径矛盾自动检出]
-                  </div>
-                  <p className="mt-1 text-[12px] text-[var(--alert-ink)]">
-                    P14 病程首句模板笔误写为“2岁女童”，与 P13 ICF 及 6 份院内化验单（男）不一致，已列入 Query 待研究者澄清。
-                  </p>
-                </div>
               </div>
             </>
           )}
