@@ -22,9 +22,9 @@
 
 ### 1.3 本次交付范围
 - 明确登录后的入口层级（选 App 页 → 项目 Portal → 项目内模块壳）与路由映射。
-- 明确五类既有角色（`Org Admin` / `PM` / `CRA` / `CRC` / `Auditor`）在 Portal 层的视图与权限差异。
+- 明确五类既有角色（`Tenant Admin` / `PM` / `CRA` / `CRC` / `Auditor`）在 Portal 层的视图与权限差异。
 - 给出 A / B / C / D 四屏可读、可打印的页面线框，并附本地可打开的静态 HTML 线框图。
-- 核对卡片关键字段与现有后端模型（`studies` / `organizations` / `sites` / `criteria_versions`）的映射缺口。
+- 核对卡片关键字段与现有后端模型（`studies` / `tenants` / `sites` / `criteria_versions`）的映射缺口。
 - 分析 `PROD / UAT` 三种可选隔离策略的合规与工程利弊（**仅分析与给出推荐倾向，不做实现**）。
 
 ---
@@ -36,15 +36,15 @@
 | 现有路由 | 现状功能与入口 | 新 IA 定位 | 目标路由建议（推荐） | 兼容与过渡策略 |
 | --- | --- | --- | --- | --- |
 | `/` | 服务端直接 `redirect("/cases")` | 登录后默认入口转发 | `redirect("/workspace")`（未登录进 `/login`） | 保留根路由自动分流；若后续主人确认单 App 直达，则可配置为 `redirect("/portal")` |
-| `/login` | 机构邮箱 + 密码登录，支持 `?next=` 回跳 | 保持不变（唯一认证入口） | `/login`（默认 `safeNext` 由 `/cases` 改为 `/workspace`） | 保留 `?next=` 深度链接直达能力（如邮件通知直达 `/cases/S02-DEMO01` 时不强制绕道 Portal） |
+| `/login` | 登录邮箱 + 密码登录，支持 `?next=` 回跳 | 保持不变（唯一认证入口） | `/login`（默认 `safeNext` 由 `/cases` 改为 `/workspace`） | 保留 `?next=` 深度链接直达能力（如邮件通知直达 `/cases/S02-DEMO01` 时不强制绕道 Portal） |
 | *(新增)* | 无 | **A. 选 App 页（我的工作台）** | `/workspace` | 登录默认落点；承载「入组审核」主 App 卡片及按角色可见的管理/合规入口 |
 | *(新增)* | 无 | **B. 项目 Portal（模块首页）** | `/portal`（支持 `?tab=review` / `?tab=reports`） | 左栏含用户身份、`数据审核`、`审核报表`；右栏展示授权项目卡片及 `PROD/UAT` 选择 |
 | `/cases` | 全站直达，顶部下拉选 `study_id` 后展示受试者筛查队列 | **项目内「数据审核」列表页** | `/studies/[studyId]/cases`（或保留 `/cases?studyId=...`） | 保留 `/cases` 兼容：带 `studyId` 直接展示该项目队列；无 `studyId` 时引导回 `/portal` 或自动回填最近访问项目 |
 | `/cases/[caseId]` | 双栏溯源复核工作台（原稿/OCR + 入排核查表） | **项目内「单例复核工作台」** | `/cases/[caseId]`（保持短链稳定）或 `/studies/[studyId]/cases/[caseId]` | **强烈建议保持 `/cases/[caseId]` URL 稳定**，避免破坏既有书签、审计日志回链与 PR #1 联调 |
 | `/reports` | 顶部下拉选 `study_id` + 左侧受试者列表 + A4 报告预览与导出 | **项目内「审核报表」工作台** | `/studies/[studyId]/reports`（或保留 `/reports?studyId=...&case=...`） | 从 Portal 左栏「审核报表」点项目卡片直接带入 `studyId` 进入，消除再次手选项目的步骤 |
-| `/studies` | 试验项目增删改、入排标准版本、研究中心、成员授权 | **项目配置页（两种进入途径）** | 机构级全量配置保留 `/studies`；单项目配置可从项目内模块壳带 `studyId` 定位 | 对 `Org Admin` / 全项目 `PM` 保留跨项目配置视图；普通 `CRA`/`CRC` 仅只读查看当前项目标准 |
-| `/org` | 机构信息、租户目录与成员账号管理 | **全局管理模块（Org Admin 专属）** | `/org`（保持不变） | 从选 App 页「机构与系统管理」卡片或 Portal 左栏底部（仅管理员可见）进入 |
-| `/audit` | 只追加审计日志查询与 CSV 导出 | **合规审计模块** | `/audit`（全机构视角）及项目壳内按 `studyId` 预过滤视角 | 保留 `/audit` 独立入口；从项目内进入时自动带入 `studyId` 过滤，支持一键清空看全局（依权限） |
+| `/studies` | 试验项目增删改、入排标准版本、研究中心、成员授权 | **项目配置页（两种进入途径）** | 租户级全量配置保留 `/studies`；单项目配置可从项目内模块壳带 `studyId` 定位 | 对 `Tenant Admin` / 全项目 `PM` 保留跨项目配置视图；普通 `CRA`/`CRC` 仅只读查看当前项目标准 |
+| `/tenant` | 租户档案、租户目录与成员账号管理 | **全局管理模块（Tenant Admin 专属）** | `/tenant`（保持不变） | 从选 App 页「租户与账号管理」卡片或 Portal 左栏底部（仅管理员可见）进入 |
+| `/audit` | 只追加审计日志查询与 CSV 导出 | **合规审计模块** | `/audit`（全租户视角）及项目壳内按 `studyId` 预过滤视角 | 保留 `/audit` 独立入口；从项目内进入时自动带入 `studyId` 过滤，支持一键清空看全局（依权限） |
 
 ---
 
@@ -54,12 +54,12 @@
 
 ```text
 CRA-ssistant
-├── /login                                   [登录页：机构账号密码登录，保留 ?next= 深链回跳]
+├── /login                                   [登录页：租户账号密码登录，保留 ?next= 深链回跳]
 │
 ├── /workspace                               [L1 · 选 App 页（我的工作台）]
 │   ├── 应用卡片：入组审核（CRA-ssistant）      ──→ /portal?tab=review
 │   ├── 应用卡片：项目与标准配置（Admin/PM）    ──→ /studies
-│   ├── 应用卡片：机构与账号管理（Org Admin）   ──→ /org
+│   ├── 应用卡片：租户与账号管理（Tenant Admin）   ──→ /tenant
 │   └── 应用卡片：合规审计中心（Admin/PM/Auditor）──→ /audit
 │
 ├── /portal                                  [L2 · 入组审核模块 Portal]
@@ -86,7 +86,7 @@ CRA-ssistant
 
 ```mermaid
 flowchart LR
-    Login["/login<br/>机构账号登录"]
+    Login["/login<br/>租户账号登录"]
     Deep{"是否携带<br/>有效 ?next= 深链?"}
     Workspace["/workspace<br/>选 App 页（我的工作台）"]
     Portal["/portal<br/>入组审核 Portal<br/>左栏: 数据审核 / 审核报表<br/>右栏: 项目卡片 + PROD/UAT"]
@@ -117,15 +117,15 @@ flowchart LR
 ## 4. 角色视图差异（基于现有四级作用域）
 
 现有后端权限体系（见 `backend/app/auth/deps.py` 与 `backend/app/projects/models.py`）由四级隔离组成：
-`Organization（租户/机构）` → `Study（试验项目）` → `Site（研究中心，可为 NULL 表示全项目）` + `StudyRole（admin/pm/cra/crc/auditor）` + `unredacted_pii_view`（其中数据库约束 `ck_auditor_never_unredacted_pii` 强制审计员永久 `false`）。
+`Tenant（租户）` → `Study（试验项目）` → `Site（研究中心，可为 NULL 表示全项目）` + `StudyRole（admin/pm/cra/crc/auditor）` + `unredacted_pii_view`（其中数据库约束 `ck_auditor_never_unredacted_pii` 强制审计员永久 `false`）。
 
 五类角色在入口与 Portal 的视图差异如下表：
 
-| 维度 | Org Admin（机构管理员，`is_org_admin=true`） | PM（项目经理，`role=pm`） | CRA（监查员，`role=cra`） | CRC（研究中心协调员，`role=crc`） | Auditor（独立审计员，`role=auditor`） |
+| 维度 | Tenant Admin（租户管理员，`is_tenant_admin=true`） | PM（项目经理，`role=pm`） | CRA（监查员，`role=cra`） | CRC（研究中心协调员，`role=crc`） | Auditor（独立审计员，`role=auditor`） |
 | --- | --- | --- | --- | --- | --- |
-| **选 App 页可见卡片** | ① 入组审核<br>② 项目与标准配置<br>③ 机构与账号管理<br>④ 合规审计中心 | ① 入组审核<br>② 项目与标准配置（仅授权全项目范围）<br>③ 合规审计中心 | ① 入组审核<br>*(隐藏机构/全站管理卡片，减少干扰)* | ① 入组审核<br>*(隐藏机构/全站管理卡片)* | ① 入组审核（只读）<br>② 合规审计中心（只读） |
+| **选 App 页可见卡片** | ① 入组审核<br>② 项目与标准配置<br>③ 租户与账号管理<br>④ 合规审计中心 | ① 入组审核<br>② 项目与标准配置（仅授权全项目范围）<br>③ 合规审计中心 | ① 入组审核<br>*(隐藏租户/全站管理卡片，减少干扰)* | ① 入组审核<br>*(隐藏租户/全站管理卡片)* | ① 入组审核（只读）<br>② 合规审计中心（只读） |
 | **Portal 左栏主菜单** | 数据审核、审核报表 | 数据审核、审核报表 | 数据审核、审核报表 | 数据审核、审核报表 | 数据审核（只读核查）、审核报表（零 PHI 报告） |
-| **Portal 左栏用户信息** | 姓名 + 邮箱 + `机构管理员` + 租户名 | 姓名 + 邮箱 + `项目经理` + 租户名 | 姓名 + 邮箱 + `CRA` + 租户名 | 姓名 + 邮箱 + `CRC` + 租户名 | 姓名 + 邮箱 + `独立审计员` + 租户名 |
+| **Portal 左栏用户信息** | 姓名 + 邮箱 + `租户管理员` + 租户名 | 姓名 + 邮箱 + `项目经理` + 租户名 | 姓名 + 邮箱 + `CRA` + 租户名 | 姓名 + 邮箱 + `CRC` + 租户名 | 姓名 + 邮箱 + `独立审计员` + 租户名 |
 | **Portal 右栏可见项目范围** | 本租户下**全部项目**（含新建项目入口 `+ 新建试验项目`） | 仅被 `StudyMembership` 授权的**项目列表** | 仅被授权的项目（通常绑定 `Site` 级作用域） | 仅被授权的项目（严格绑定所属 `Site`） | 仅被授权审计的项目（通常 `site_id=NULL` 全项目只读） |
 | **卡片上的中心与数据聚合口径** | 展示项目全部中心总数及全项目待审/已审数 | 按作用域（全项目或授权中心）汇总 | **仅聚合本人授权中心**的受试者数与待审数，卡片附带角标如 `授权中心：Site 02` | **仅聚合本人所属中心**的受试者数，角标如 `Site 02 · 原件授权` | 展示全项目脱敏统计；卡片明确提示 `只读审计 · 零原件视图` |
 | **卡片上 PROD/UAT 切换权限** | 可见并切换 `PROD` / `UAT`（若项目已开通 UAT） | 可见并切换 `PROD` / `UAT`（负责方案发布前 UAT 验证） | 可见已被授权的环境；若仅授权 `PROD` 则 `UAT` 禁用/不展示 | 同 CRA，仅展示已授权环境 | 仅展示被授权审计的环境（默认聚焦 `PROD`） |
@@ -147,11 +147,11 @@ flowchart LR
 
 ```text
 +------------------------------------------------------------------------------------------------------+
-| [CR] CRA-ssistant  临床试验入组审核平台           机构：华东儿科临床研究联盟 (ORG-PED-CN)    [沈] 沈默 ▾ |
+| [CR] CRA-ssistant  临床试验入组审核平台           租户：星海临床研发服务（上海）有限公司 (TENANT-SH-CRO)    [沈] 沈默 ▾ |
 +------------------------------------------------------------------------------------------------------+
 |                                                                                                      |
 |   下午好，沈默                                                          当前账号：admin@huadong-ped.org |
-|   请选择要进入的工作模块                                                 角色：机构管理员               |
+|   请选择要进入的工作模块                                                 角色：租户管理员               |
 |                                                                                                      |
 |   ── 核心业务应用 ──────────────────────────────────────────────────────────────────────────────────   |
 |                                                                                                      |
@@ -164,18 +164,18 @@ flowchart LR
 |   |                                            |   |                                            |    |
 |   | 授权项目：3 个   待审核：5 例   审核中：2 例    |   | 已发布标准：3 个项目   草稿版本：1 个           |    |
 |   +--------------------------------------------+   +--------------------------------------------+    |
-|   *(所有已授权角色均可见)*                           *(仅 Org Admin / 全项目 PM 可见)*                  |
+|   *(所有已授权角色均可见)*                           *(仅 Tenant Admin / 全项目 PM 可见)*                  |
 |                                                                                                      |
-|   ── 机构治理与合规（按角色权限显示） ───────────────────────────────────────────────────────────────   |
+|   ── 租户治理与合规（按角色权限显示） ───────────────────────────────────────────────────────────────   |
 |                                                                                                      |
 |   +--------------------------------------------+   +--------------------------------------------+    |
-|   | [图标] 机构与账号管理           [进入管理 →] |   | [图标] 合规审计中心                [查看日志 →] |    |
-|   |        Organization & Access               |   |        Append-Only Audit                   |    |
+|   | [图标] 租户与账号管理           [进入管理 →] |   | [图标] 合规审计中心                [查看日志 →] |    |
+|   |        Tenant & Access               |   |        Append-Only Audit                   |    |
 |   |                                            |   |                                            |    |
-|   | 租户目录、机构成员开通、密码重置与账号解锁。     |   | 只追加不可篡改审计追踪、隐私零留存状态核查       |    |
+|   | 租户目录、租户成员开通、密码重置与账号解锁。     |   | 只追加不可篡改审计追踪、隐私零留存状态核查       |    |
 |   | 成员总数：14 人   锁定账号：0 人               |   | 与 CSV 审计日志导出。                           |    |
 |   +--------------------------------------------+   +--------------------------------------------+    |
-|   *(仅 Org Admin 可见)*                             *(仅 Org Admin / PM / Auditor 可见)*              |
+|   *(仅 Tenant Admin 可见)*                             *(仅 Tenant Admin / PM / Auditor 可见)*              |
 |                                                                                                      |
 |   ── 最近访问的项目（快捷直达，最多 3 项） ──────────────────────────────────────────────────────────   |
 |   [ CT-2026-PED-04 · PROD ] 儿科恶性肿瘤预防与治疗急性高尿酸血症 III 期  · 上次进入：10 分钟前  [继续复核] |
@@ -203,13 +203,13 @@ flowchart LR
 |  | linqing.cra@     |  |                                                                             |
 |  | huadong-ped.org  |  |  [ 搜索：项目名称 / 方案编号 / 申办方 / 主要研究员 ... ] [环境: 全部 ▾] [排序 ▾] |
 |  | [CRA] · Site 02  |  |                                                                             |
-|  | 华东儿科临床研究联盟|  |  共 2 个授权项目（按最近活跃排序）                                            |
+|  | 星海临床研发服务（上海）有限公司|  |  共 2 个授权项目（按最近活跃排序）                                            |
 |  +------------------+  |                                                                             |
 |                        |  +-----------------------------------------------------------------------+  |
 |  ── 审核工作区 ──────   |  | 儿科恶性肿瘤预防与治疗急性高尿酸血症 III 期多中心研究     [ ● PROD ▾ ] |  |
 |                        |  | 方案编号：CT-2026-PED-04    方案版本：V2.1（已发布）    授权中心：Site 02 |  |
 |  ┃ [审核] 数据审核  (2) |  | --------------------------------------------------------------------- |  |
-|  |        受试者筛查复核 |  | 申办方：华东儿科生物制药有限公司      租户：华东儿科临床研究联盟       |  |
+|  |        受试者筛查复核 |  | 申办方：华东儿科生物制药有限公司      租户：星海临床研发服务（上海）有限公司       |  |
 |  |                     |  | 主要研究员：张明远 主任医师           待审核：2 例 · 审核中：1 例 · 已审核：6 例 |
 |  | [报表] 审核报表      |  |                                                            [进入审核 →] |  |
 |  |        报告预览与归档 |  +-----------------------------------------------------------------------+  |
@@ -218,7 +218,7 @@ flowchart LR
 |                        |  | 儿童急性淋巴细胞白血病巩固期入组筛选研究                 [ ◆ UAT  ▾ ] |  |
 |                        |  | 方案编号：CT-2026-HEM-09    方案版本：V1.0（验证中）    授权中心：Site 02 |  |
 |                        |  | --------------------------------------------------------------------- |  |
-|                        |  | 申办方：康润医药研发中心             租户：华东儿科临床研究联盟       |  |
+|                        |  | 申办方：康润医药研发中心             租户：星海临床研发服务（上海）有限公司       |  |
 |                        |  | 主要研究员：待维护（暂用占位）        待审核：1 例 · 审核中：0 例 · 已审核：0 例 |
 |                        |  |                                                      [进入 UAT 审核 →] |  |
 |                        |  +-----------------------------------------------------------------------+  |
@@ -229,7 +229,7 @@ flowchart LR
 |  [←]   切换应用        |    3. 卡片主按钮变为「查看审核报表 →」，点击直达该项目 `/reports?studyId=...`)* |
 |        返回我的工作台   |                                                                             |
 +------------------------+-----------------------------------------------------------------------------+
-注：标 * 项按角色权限条件渲染（如「+ 新建试验项目」仅 Org Admin 可见；「项目配置」仅 Admin/PM 可见；「审计日志」仅 Admin/PM/Auditor 可见）。
+注：标 * 项按角色权限条件渲染（如「+ 新建试验项目」仅 Tenant Admin 可见；「项目配置」仅 Admin/PM 可见；「审计日志」仅 Admin/PM/Auditor 可见）。
 ```
 
 **布局密度与交互说明**：
@@ -291,7 +291,7 @@ flowchart LR
   | 儿科恶性肿瘤预防与治疗...  [ ● PROD ▾ ] |      | 儿科恶性肿瘤预防与治疗...  [ ● PROD ▴ ] |
   | 方案编号：CT-2026-PED-04   版本：V2.1   |      |                         +------------------------------+
   | 申办方：华东儿科生物制药有限公司         |      | 申办方：华东儿科生物...  | ✓ ● PROD · 生产环境          |
-  | 租户：华东儿科临床研究联盟              |      |                         |     正式受试者入组审核与归档  |
+  | 租户：星海临床研发服务（上海）有限公司              |      |                         |     正式受试者入组审核与归档  |
   | 主要研究员：张明远 主任医师             |      | 租户：华东儿科临床研究   | ------------------------------ |
   | 待审 2 · 审核中 1         [进入审核 →] |      |                         |   ◆ UAT  · 测试验证环境       |
   +----------------------------------------+      | 主要研究员：张明远       |     入排标准演练与系统验收    |
@@ -317,16 +317,16 @@ flowchart LR
 
 ## 6. 关键字段与数据来源映射
 
-以下逐项核对 `backend/app/projects/models.py`、`backend/app/projects/schemas.py`、`backend/app/auth/models.py`、`backend/app/auth/org_router.py` 以及当前在审 PR #1（`orright/review-page-report`）的新增字段，标注每个 Portal 展示字段的真实状态：
+以下逐项核对 `backend/app/projects/models.py`、`backend/app/projects/schemas.py`、`backend/app/auth/models.py`、`backend/app/auth/tenant_router.py` 以及当前在审 PR #1（`orright/review-page-report`）的新增字段，标注每个 Portal 展示字段的真实状态：
 
 | Portal 字段（中文标签） | 拟展示示例（合成数据） | 现状数据来源（代码位置） | 字段状态 | 缺口说明与建议方案 |
 | --- | --- | --- | --- | --- |
 | **项目名称** | `儿科恶性肿瘤预防与治疗急性高尿酸血症 III 期多中心研究` | `studies.name`（`StudyOut.name`） | **已有字段** | 直接复用，最长 300 字符，卡片标题最多显示 2 行（超出省略并支持 tooltip）。 |
 | **方案编号** | `CT-2026-PED-04` | `studies.code`（`StudyOut.code`） | **已有字段** | 直接复用，等宽字体 `.font-mono-num` 渲染。注意与 PR #1 新增的「方案版本号」区分（见下表辅助字段）。 |
-| **申办方** | `华东儿科生物制药有限公司` | 无对应列（`studies` 表仅有 `org_id`、`code`、`name`、`strict_pii_redaction`） | **需新增**（上线前可**暂用占位**） | 申办方（Sponsor）与租户（Organization，可能是 CRO 或临床联盟）在临床试验中常不是同一主体。建议在 `studies` 表新增 `sponsor_name: VARCHAR(200) DEFAULT ''`；未迁库前界面暂显示 `—`（或标“待维护”），**不建议**强行拿 `org_name` 冒充申办方导致语义混淆。 |
-| **租户** | `华东儿科临床研究联盟` | `organizations.name`（及 `organizations.code`）；当前由 `ApiUserProfile.org_name` 返回 | **已有字段** | 当前单用户隶属单一 `Organization`，前端可直接取 `session.user.org_name`；建议同步在 `StudyOut` 补充 `org_name` 与 `org_code`，便于后续跨机构只读或导出一致性。 |
+| **申办方** | `华东儿科生物制药有限公司` | 无对应列（`studies` 表仅有 `tenant_id`、`code`、`name`、`strict_pii_redaction`） | **需新增**（上线前可**暂用占位**） | 申办方（Sponsor）与租户（Tenant，如 CRO 或申办方 SaaS 实体）在临床试验中常不是同一主体。建议在 `studies` 表新增 `sponsor_name: VARCHAR(200) DEFAULT ''`；未迁库前界面暂显示 `—`（或标“待维护”），**不建议**强行拿 `tenant_name` 冒充申办方导致语义混淆。 |
+| **租户** | `星海临床研发服务（上海）有限公司` | `tenants.name`（及 `tenants.code`）；当前由 `ApiUserProfile.tenant_name` 返回 | **已有字段** | 当前单用户隶属单一 `Tenant`，前端可直接取 `session.user.tenant_name`；建议同步在 `StudyOut` 补充 `tenant_name` 与 `tenant_code`，便于后续跨租户只读或导出一致性。 |
 | **主要研究员（PI）** | `张明远 主任医师` | 无对应列（`sites.coordinator_name` 存的是 **CRC 协调员**姓名，非 PI！） | **需新增**（上线前可**暂用占位**） | 临床多中心试验区分「牵头/总 PI（Study 级）」与「分中心 PI（Site 级）」：<br>• 建议在 `studies` 新增 `principal_investigator: VARCHAR(120) DEFAULT ''`（牵头 PI）<br>• 可选在 `sites` 新增 `pi_name: VARCHAR(120) DEFAULT ''`（分中心 PI）<br>• Portal 卡片对全项目角色展示牵头 PI；对单中心 CRA/CRC 可展示其授权中心 PI（缺省回退牵头 PI）。具体粒度列入开放问题 #3。 |
-| **用户名 + 登录邮箱**（Portal 左栏） | `林清` / `linqing.cra@huadong-ped.org` | `users.full_name`、`users.email`（`ApiUserProfile` 已全量返回） | **已有字段** | 直接复用 `session.user.full_name`、`session.user.email`、`session.user.role_label`、`session.user.org_name`。 |
+| **用户名 + 登录邮箱**（Portal 左栏） | `林清` / `linqing.cra@huadong-ped.org` | `users.full_name`、`users.email`（`ApiUserProfile` 已全量返回） | **已有字段** | 直接复用 `session.user.full_name`、`session.user.email`、`session.user.role_label`、`session.user.tenant_name`。 |
 | **方案版本号 / 入排标准版本**（卡片副标） | `V2.1（已发布）` | `StudyOut.active_version_label`（已有）；PR #1 新增 `CriteriaVersion.protocol_version` → `StudyOut.active_protocol_version` | **已有字段**（PR #1 增强） | 优先显示 `active_protocol_version`，无则回退 `active_version_label`，无发布版本显示 `未发布标准`。 |
 | **授权中心摘要**（卡片副标） | `3 个中心` / `Site 02` | `StudyOut.sites`（后端已按 `authorized_site_ids` 过滤） | **已有字段** | 全项目角色展示 `共 N 个中心`；单中心角色直接展示中心编号如 `Site 02 · 华东儿童医学中心`。 |
 | **审核/报表统计数**（卡片右下角摘要） | `待审核 2 · 审核中 1 · 已审核 6` / `已归档报告 6 份` | 现有 `GET /api/v1/studies` 不返回案例统计计数 | **需新增**（或一期**暂用占位**隐藏） | 建议在 `GET /api/v1/studies` 增加可选聚合字段 `case_stats`（按 `authorized_site_ids` 过滤并复用 PR #1 的 `review_status` 三态口径），避免 Portal 列表页对每个项目发起 N+1 次 `/cases` 请求。 |
@@ -402,7 +402,7 @@ flowchart LR
 | 阶段 | 内容 | 前置依赖 | 风险等级 |
 | --- | --- | --- | --- |
 | **Phase 0（当前）** | 评审并合并 PR #1；主人就本文档第 10 节「开放问题」拍板 | 无 | 低（纯文档与既有 PR） |
-| **Phase 1（数据字段补齐）** | Alembic 迁移为 `studies` 新增 `sponsor_name`、`principal_investigator`（及按需 `sites.pi_name`）；`GET /api/v1/studies` 补充 `org_name` 与按授权中心过滤的 `case_stats`；`/studies` 表单支持维护这些字段 | 确认开放问题 #3 | 中（涉及 `alembic/versions/` 与 `projects/`） |
+| **Phase 1（数据字段补齐）** | Alembic 迁移为 `studies` 新增 `sponsor_name`、`principal_investigator`（及按需 `sites.pi_name`）；`GET /api/v1/studies` 补充 `tenant_name` 与按授权中心过滤的 `case_stats`；`/studies` 表单支持维护这些字段 | 确认开放问题 #3 | 中（涉及 `alembic/versions/` 与 `projects/`） |
 | **Phase 2（新增入口层）** | 新增 `/workspace`（选 App 页）与 `/portal`（项目 Portal：左栏用户信息+数据审核/审核报表，右栏项目卡片+搜索）；登录默认落点切换为 `/workspace`，保留 `?next=` 与 `/cases` 旧链接兼容 | 确认开放问题 #1、#2、#7、#8 | 低（纯前端新增页面） |
 | **Phase 3（项目内模块壳升级）** | 升级 `AppShell` 支持项目上下文胶囊（当前项目切换、`← 项目 Portal` 返回、统一透传 `studyId`）；`/cases`、`/reports`、`/studies`、`/audit` 优先消费 URL 中的 `studyId` | 确认开放问题 #5、#6 | 低–中（前端共享壳层） |
 | **Phase 4（PROD/UAT 隔离落地）** | 按主人拍板的策略 ① 或 ② 实施真实 PROD/UAT 环境隔离、卡片下拉启用、UAT 顶部警示条与报告水印 | 确认开放问题 #4 | 高（按策略涉及 `infra/` 或 `auth/`/`cases/`） |
@@ -416,7 +416,7 @@ flowchart LR
 2. **不做真实 PROD/UAT 环境切换实现**：本期只完成 IA 讨论、交互线框与隔离策略分析，不改部署架构、不加数据库环境字段。
 3. **不改动任何业务代码**：本次交付严禁修改 `frontend/`、`backend/`、`infra/`。
 4. **不重构双栏溯源复核工作台内部布局**：`/cases/[caseId]` 的左侧原稿/OCR 阅读器与右侧入排核查表结构已在 `DESIGN.md` 定型且正由 PR #1 演进，保持稳定。
-5. **不做单账号跨多租户（Multi-Org）漫游**：现有 `User.org_id` 为单机构外键；跨 CRO/申办方租户切换属于独立身份架构议题，不在本次 Portal IA 范围内。
+5. **不做单账号跨多租户（Multi-Tenant）漫游**：现有 `User.tenant_id` 为单租户外键；跨 CRO/申办方租户切换属于独立身份架构议题，不在本次 Portal IA 范围内。
 
 ---
 
@@ -426,10 +426,10 @@ flowchart LR
 
 1. **单 App 角色登录后是否仍经过「选 App 页」？**
    - 选项 A（推荐）：所有角色统一先进入 `/workspace`（保持心智与培训口径统一，且下方提供「最近访问项目」一键直达），同时允许后续加个人偏好“跳过选 App 页”。
-   - 选项 B：仅 `Org Admin` / `PM` / `Auditor` 进 `/workspace`，只有单一「入组审核」入口的 `CRA` / `CRC` 登录后直达 `/portal`。
+   - 选项 B：仅 `Tenant Admin` / `PM` / `Auditor` 进 `/workspace`，只有单一「入组审核」入口的 `CRA` / `CRC` 登录后直达 `/portal`。
 2. **选 App 页的卡片范围如何界定？**
-   - 选项 A（推荐）：按角色展示真实已有模块——「入组审核」（全员）、「项目与标准配置」（Admin/PM）、「机构与账号管理」（Org Admin）、「合规审计中心」（Admin/PM/Auditor），不放未建设的灰置占位 App。
-   - 选项 B：选 App 页只放 1 张「入组审核」主卡片，把机构/项目/审计全部收进 Portal 左栏底部。
+   - 选项 A（推荐）：按角色展示真实已有模块——「入组审核」（全员）、「项目与标准配置」（Admin/PM）、「租户与账号管理」（Tenant Admin）、「合规审计中心」（Admin/PM/Auditor），不放未建设的灰置占位 App。
+   - 选项 B：选 App 页只放 1 张「入组审核」主卡片，把租户/项目/审计全部收进 Portal 左栏底部。
 3. **「主要研究员（PI）」的字段粒度是 Study 级还是 Site 级？**
    - 选项 A（推荐）：`studies` 存「牵头主要研究员（Lead PI）」，`sites` 可选存「分中心 PI」；Portal 卡片对全项目角色展示牵头 PI，对单中心 CRA/CRC 优先展示本中心 PI（为空则回退牵头 PI）。
    - 选项 B：仅在 `studies` 新增单个 `principal_investigator` 字段，所有角色看同一牵头 PI。
@@ -446,7 +446,7 @@ flowchart LR
 7. **Portal 左栏「审核报表」目前定位是“项目维度报告中心”还是“跨项目汇总统计报表”？**
    - 选项 A（推荐，贴合现有后端能力）：与「数据审核」同为项目卡片列表，区别在于卡片突出报告归档进度，点击项目卡片直达该项目的 `/reports?studyId=...` 报告中心（预览与导出 PDF/MD/JSON）。
    - 选项 B：除项目卡片外，另需跨项目入组通过率/审核时效汇总 BI 看板（需新增后端聚合统计接口，建议放二期）。
-8. **机构管理（`/org`）与合规审计（`/audit`）的入口归属？**
+8. **租户管理（`/tenant`）与合规审计（`/audit`）的入口归属？**
    - 选项 A（推荐）：在选 App 页作为独立治理卡片出现（按角色显隐），同时在 Portal 左栏底部保留快捷入口，减少管理员回退层级。
    - 选项 B：仅放在选 App 页，Portal 左栏保持极致纯粹（只留用户信息 + 数据审核 + 审核报表 + 返回工作台）。
 
@@ -458,7 +458,7 @@ flowchart LR
 
 1. **[docs/wireframe-app-launcher.html](wireframe-app-launcher.html)**
    - 展示 **线框 A：选 App 页（我的工作台）**。
-   - 顶部提供角色切换栏（`机构管理员` / `项目经理 PM` / `监查员 CRA` / `协调员 CRC` / `独立审计员`），可直观对比不同角色看到的 App 卡片与权限提示。
+   - 顶部提供角色切换栏（`租户管理员` / `项目经理 PM` / `监查员 CRA` / `协调员 CRC` / `独立审计员`），可直观对比不同角色看到的 App 卡片与权限提示。
 2. **[docs/wireframe-project-portal.html](wireframe-project-portal.html)**
    - 展示 **线框 B：项目 Portal**（左栏用户姓名/邮箱 + 数据审核/审核报表切换 + 右栏项目卡片与搜索）、**线框 D：卡片右上角 PROD / UAT 下拉交互与 UAT 警示态**、以及 **线框 C：进入某项目后的模块壳（保留 `64px` 导轨 + 顶栏返回 Portal 与项目上下文胶囊）**。
    - 点击卡片上「进入审核 → / 查看报表 →」或顶部视图切换开关，可在「Portal 视图」与「进入项目后的模块壳视图」之间往返演示，且支持按角色切换观察视图差异。

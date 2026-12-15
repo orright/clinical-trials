@@ -36,12 +36,12 @@ class CriteriaVersionStatus(StrEnum):
 
 class Study(Base):
     __tablename__ = "studies"
-    __table_args__ = (UniqueConstraint("org_id", "code", name="uq_studies_org_code"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "code", name="uq_studies_tenant_code"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    org_id: Mapped[uuid.UUID] = mapped_column(
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -60,9 +60,9 @@ class Site(Base):
     __table_args__ = (UniqueConstraint("study_id", "code", name="uq_sites_study_code"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    org_id: Mapped[uuid.UUID] = mapped_column(
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -79,7 +79,7 @@ class Site(Base):
 
 
 class StudyMembership(Base):
-    """Four-level RBAC assignment binding User -> Org -> Study -> optional Site + PII view."""
+    """Four-level RBAC assignment binding User -> Tenant -> Study -> optional Site + PII view."""
 
     __tablename__ = "study_memberships"
     __table_args__ = (
@@ -109,9 +109,9 @@ class StudyMembership(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    org_id: Mapped[uuid.UUID] = mapped_column(
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -138,9 +138,9 @@ class CriteriaVersion(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    org_id: Mapped[uuid.UUID] = mapped_column(
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )

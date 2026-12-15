@@ -65,7 +65,7 @@ async def create_case_query(
     ).scalar_one()
     code = f"QRY-{101 + int(existing_count)}"
     q = CaseQuery(
-        org_id=case.org_id,
+        tenant_id=case.tenant_id,
         study_id=case.study_id,
         site_id=case.site_id,
         case_id=case.id,
@@ -78,7 +78,7 @@ async def create_case_query(
     await db.flush()
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=case.study_id,
         site_id=case.site_id,
         actor_user_id=auth.user.id,
@@ -116,7 +116,7 @@ async def revoke_case_query(
     q.status = CaseQueryStatus.REVOKED.value
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=case.study_id,
         site_id=case.site_id,
         actor_user_id=auth.user.id,

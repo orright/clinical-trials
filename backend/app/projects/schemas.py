@@ -68,8 +68,8 @@ class StudyOut(BaseModel):
     id: uuid.UUID
     code: str
     name: str
-    org_name: str = ""
-    org_code: str = ""
+    tenant_name: str = ""
+    tenant_code: str = ""
     sponsor_name: str = ""
     principal_investigator: str = ""
     display_pi: str = ""

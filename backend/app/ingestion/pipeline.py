@@ -118,7 +118,7 @@ async def _refresh_case_privacy_and_demographics(
             existing_mapping = decrypt_pii_mapping(
                 existing_vault.ciphertext_b64,
                 existing_vault.nonce_b64,
-                org_id=case.org_id,
+                tenant_id=case.tenant_id,
                 case_id=case.id,
             )
         except Exception:
@@ -162,11 +162,11 @@ async def _refresh_case_privacy_and_demographics(
         doc_row.redacted_markdown = assemble_paged_markdown(red_dedup)
 
     # Encrypt and upsert AES-256-GCM PII vault entry
-    encrypted = encrypt_pii_mapping(redaction.mapping, org_id=case.org_id, case_id=case.id)
+    encrypted = encrypt_pii_mapping(redaction.mapping, tenant_id=case.tenant_id, case_id=case.id)
     if existing_vault is None:
         db.add(
             PiiVaultEntry(
-                org_id=case.org_id,
+                tenant_id=case.tenant_id,
                 study_id=case.study_id,
                 site_id=case.site_id,
                 case_id=case.id,
@@ -433,7 +433,7 @@ async def process_document_ingestion(doc_id: uuid.UUID) -> str:
             await _refresh_case_privacy_and_demographics(db, case, strict_pii_redaction=strict_pii)
             await record_audit_event(
                 db,
-                org_id=doc.org_id,
+                tenant_id=doc.tenant_id,
                 study_id=doc.study_id,
                 site_id=doc.site_id,
                 actor_user_id=doc.uploaded_by,

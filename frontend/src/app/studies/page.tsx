@@ -19,10 +19,10 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   deleteStudyApi,
-  fetchOrgUsersApi,
   fetchStudyMembershipsApi,
-  type ApiOrgUser,
+  fetchTenantUsersApi,
   type ApiStudyMembership,
+  type ApiTenantUser,
 } from "@/lib/api-admin";
 import {
   ApiError,
@@ -41,7 +41,7 @@ function StudiesManagementInner() {
   const urlCreateFlag = searchParams.get("create") === "1";
 
   const [loading, setLoading] = useState(true);
-  const [isOrgAdmin, setIsOrgAdmin] = useState(false);
+  const [isTenantAdmin, setIsTenantAdmin] = useState(false);
   const [unauthorizedStudy, setUnauthorizedStudy] = useState(false);
 
   const [studies, setStudies] = useState<ApiStudy[]>([]);
@@ -51,7 +51,7 @@ function StudiesManagementInner() {
   const [versions, setVersions] = useState<ApiCriteriaVersion[]>([]);
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const [memberships, setMemberships] = useState<ApiStudyMembership[]>([]);
-  const [orgUsers, setOrgUsers] = useState<ApiOrgUser[]>([]);
+  const [tenantUsers, setTenantUsers] = useState<ApiTenantUser[]>([]);
   const [canManageStudy, setCanManageStudy] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -70,10 +70,10 @@ function StudiesManagementInner() {
     try {
       const [mList, uList] = await Promise.all([
         fetchStudyMembershipsApi(studyId),
-        fetchOrgUsersApi().catch(() => [] as ApiOrgUser[]),
+        fetchTenantUsersApi().catch(() => [] as ApiTenantUser[]),
       ]);
       setMemberships(mList);
-      setOrgUsers(uList);
+      setTenantUsers(uList);
       setCanManageStudy(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
@@ -92,8 +92,8 @@ function StudiesManagementInner() {
         setLoading(false);
         return;
       }
-      setIsOrgAdmin(session.user.is_org_admin);
-      if (urlCreateFlag && session.user.is_org_admin) {
+      setIsTenantAdmin(session.user.is_tenant_admin);
+      if (urlCreateFlag && session.user.is_tenant_admin) {
         setCreateOpen(true);
       }
       setUnauthorizedStudy(false);
@@ -184,14 +184,14 @@ function StudiesManagementInner() {
             </h1>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {isOrgAdmin && (
-              <Link href="/org" className="hidden sm:inline-block">
+            {isTenantAdmin && (
+              <Link href="/tenant" className="hidden sm:inline-block">
                 <Button variant="secondary" size="sm">
-                  机构与成员管理
+                  租户与账号管理
                 </Button>
               </Link>
             )}
-            {isOrgAdmin && (
+            {isTenantAdmin && (
               <Button variant="primary" size="sm" onClick={() => setCreateOpen((v) => !v)}>
                 {createOpen ? (
                   "取消新建"
@@ -322,7 +322,7 @@ function StudiesManagementInner() {
                     membershipsCount={memberships.length}
                     activeTab={activeTab}
                     canManageStudy={canManageStudy}
-                    isOrgAdmin={isOrgAdmin}
+                    isTenantAdmin={isTenantAdmin}
                     onSelectTab={setActiveTab}
                     onSaved={async () => {
                       await loadStudies(activeStudy.id);
@@ -373,7 +373,7 @@ function StudiesManagementInner() {
                       <StudyMembershipsPanel
                         study={activeStudy}
                         memberships={memberships}
-                        orgUsers={orgUsers}
+                        tenantUsers={tenantUsers}
                         canManage={canManageStudy}
                         onChanged={() => loadStudyDetails(activeStudy.id)}
                         onNotice={(m) => {

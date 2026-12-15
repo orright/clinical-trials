@@ -90,11 +90,11 @@ async def grant_membership(
             detail="审计员角色永久禁止授予未脱敏患者原件查看权限",
         )
 
-    is_study_admin = auth.user.is_org_admin or any(
+    is_study_admin = auth.user.is_tenant_admin or any(
         m.site_id is None and m.role == StudyRole.ADMIN.value
         for m in auth.memberships_for_study(study.id)
     )
-    if not auth.user.is_org_admin and payload.user_id == auth.user.id:
+    if not auth.user.is_tenant_admin and payload.user_id == auth.user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="禁止为本人分配或提升项目权限",
@@ -102,17 +102,17 @@ async def grant_membership(
     if payload.role == StudyRole.ADMIN and not is_study_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅机构管理员或项目管理员可授予项目管理员角色",
+            detail="仅租户管理员或项目管理员可授予项目管理员角色",
         )
     if payload.unredacted_pii_view and not is_study_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅机构管理员或项目管理员可授予未脱敏原件查看权限",
+            detail="仅租户管理员或项目管理员可授予未脱敏原件查看权限",
         )
 
     target_user = await db.get(User, payload.user_id)
-    if target_user is None or target_user.org_id != auth.org.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标用户不在当前机构")
+    if target_user is None or target_user.tenant_id != auth.tenant.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标用户不在当前租户")
 
     if payload.site_id is not None:
         site = await db.get(Site, payload.site_id)
@@ -146,7 +146,7 @@ async def grant_membership(
         )
 
     membership = StudyMembership(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         user_id=target_user.id,
         study_id=study.id,
         site_id=payload.site_id,
@@ -165,7 +165,7 @@ async def grant_membership(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         site_id=payload.site_id,
         actor_user_id=auth.user.id,
@@ -204,7 +204,7 @@ async def revoke_membership(
     if membership is None or membership.study_id != study.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="成员权限记录不存在")
 
-    is_study_admin = auth.user.is_org_admin or any(
+    is_study_admin = auth.user.is_tenant_admin or any(
         m.site_id is None and m.role == StudyRole.ADMIN.value
         for m in auth.memberships_for_study(study.id)
     )
@@ -213,9 +213,9 @@ async def revoke_membership(
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅机构管理员或项目管理员可撤销管理员角色或未脱敏原件权限",
+            detail="仅租户管理员或项目管理员可撤销管理员角色或未脱敏原件权限",
         )
-    if not auth.user.is_org_admin and membership.user_id == auth.user.id:
+    if not auth.user.is_tenant_admin and membership.user_id == auth.user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="禁止自行变更本人项目权限",
@@ -229,7 +229,7 @@ async def revoke_membership(
     await db.delete(membership)
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         site_id=site_id,
         actor_user_id=auth.user.id,

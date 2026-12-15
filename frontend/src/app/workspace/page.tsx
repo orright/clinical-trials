@@ -9,16 +9,16 @@ import { BrandIcon } from "@/components/ui/brand-logo";
 import {
   AuditIcon,
   LogoutIcon,
-  OrgIcon,
   ReviewIcon,
   StudyIcon,
+  TenantIcon,
 } from "@/components/ui/icons";
-import { fetchOrgOverviewApi, type ApiOrgOverview } from "@/lib/api-admin";
+import { fetchTenantOverviewApi, type ApiTenantOverview } from "@/lib/api-admin";
 import { ApiError, fetchStudiesApi, logoutApi, type ApiStudy } from "@/lib/api-client";
 import {
   buildStudyHref,
-  canManageOrg,
   canManageStudies,
+  canManageTenant,
   canViewAudit,
   describeUserScope,
   formatRelativeVisit,
@@ -35,7 +35,7 @@ export default function WorkspacePage() {
   const { authState, user } = useAuthGuard();
 
   const [studies, setStudies] = useState<ApiStudy[]>([]);
-  const [orgOverview, setOrgOverview] = useState<ApiOrgOverview | null>(null);
+  const [tenantOverview, setTenantOverview] = useState<ApiTenantOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -48,13 +48,13 @@ export default function WorkspacePage() {
       try {
         const [studyList, overview] = await Promise.all([
           fetchStudiesApi(),
-          user.is_org_admin
-            ? fetchOrgOverviewApi().catch(() => null)
+          user.is_tenant_admin
+            ? fetchTenantOverviewApi().catch(() => null)
             : Promise.resolve(null),
         ]);
         if (cancelled) return;
         setStudies(studyList);
-        setOrgOverview(overview);
+        setTenantOverview(overview);
       } catch (err) {
         if (!cancelled) {
           setErrorMsg(err instanceof ApiError ? err.message : "加载工作台数据失败");
@@ -77,9 +77,9 @@ export default function WorkspacePage() {
   }
 
   const showStudiesApp = canManageStudies(user);
-  const showOrgApp = canManageOrg(user);
+  const showTenantApp = canManageTenant(user);
   const showAuditApp = canViewAudit(user);
-  const showGovernanceSection = showOrgApp || showAuditApp;
+  const showGovernanceSection = showTenantApp || showAuditApp;
   const readOnlyAuditor = isReadOnlyAuditor(user);
 
   const totalPending = studies.reduce((acc, s) => acc + (s.case_stats?.pending_cases ?? 0), 0);
@@ -107,7 +107,7 @@ export default function WorkspacePage() {
             visitedAt: null,
           }));
 
-  const orgCode = user.org_code || studies[0]?.org_code || orgOverview?.code || "";
+  const tenantCode = user.tenant_code || studies[0]?.tenant_code || tenantOverview?.code || "";
   const avatarChar = user.full_name.slice(0, 1) || "U";
 
   const handleLogout = async () => {
@@ -133,9 +133,11 @@ export default function WorkspacePage() {
         <div className="flex items-center gap-2.5 sm:gap-3.5">
           <div className="hidden items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-toolbar)] px-2.5 py-1 text-[12px] text-[var(--ink-secondary)] md:inline-flex">
             <span>租户</span>
-            <strong className="font-semibold text-[var(--ink-primary)]">{user.org_name}</strong>
-            {orgCode && (
-              <span className="font-mono-num text-[11.5px] text-[var(--ink-muted)]">{orgCode}</span>
+            <strong className="font-semibold text-[var(--ink-primary)]">{user.tenant_name}</strong>
+            {tenantCode && (
+              <span className="font-mono-num text-[11.5px] text-[var(--ink-muted)]">
+                {tenantCode}
+              </span>
             )}
           </div>
 
@@ -211,8 +213,8 @@ export default function WorkspacePage() {
             scopeTag={
               readOnlyAuditor
                 ? "只读 · 零原件视图"
-                : user.is_org_admin
-                  ? `全机构 · ${studies.length} 项`
+                : user.is_tenant_admin
+                  ? `全租户 · ${studies.length} 项`
                   : `授权项目 · ${studies.length} 项`
             }
             scopeTone={readOnlyAuditor ? "warn" : "neutral"}
@@ -295,7 +297,7 @@ export default function WorkspacePage() {
           <>
             <div className="mt-7 mb-3 flex items-center justify-between gap-2">
               <h2 className="text-[12px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-                机构治理与合规审计
+                租户治理与合规审计
               </h2>
               <span className="text-[12px] text-[var(--ink-muted)]">
                 仅向具备治理或审计作用域的角色开放
@@ -303,27 +305,27 @@ export default function WorkspacePage() {
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {showOrgApp && (
+              {showTenantApp && (
                 <WorkspaceAppCard
-                  href="/org"
-                  icon={<OrgIcon />}
-                  title="机构与账号管理"
-                  subtitle="Organization & Directory · /org"
-                  description="维护所属临床机构（租户）档案、成员账号开通、初始密码重置与登录锁定解除；所有变更自动写入只追加审计日志。"
-                  scopeTag="Org Admin 专属"
+                  href="/tenant"
+                  icon={<TenantIcon />}
+                  title="租户与账号管理"
+                  subtitle="Tenant & Access · /tenant"
+                  description="维护当前租户档案、租户目录、成员账号开通、初始密码重置与登录锁定解除；所有变更自动写入只追加审计日志。"
+                  scopeTag="租户管理员专属"
                   ctaLabel="进入管理 →"
                   metrics={
                     <>
                       <span>
-                        机构成员{" "}
+                        租户成员{" "}
                         <strong className="font-mono-num text-[var(--ink-primary)]">
-                          {orgOverview?.user_count ?? "—"}
+                          {tenantOverview?.user_count ?? "—"}
                         </strong>
                       </span>
                       <span>
                         参研中心{" "}
                         <strong className="font-mono-num text-[var(--ink-primary)]">
-                          {orgOverview?.site_count ?? "—"}
+                          {tenantOverview?.site_count ?? "—"}
                         </strong>
                       </span>
                     </>
@@ -339,8 +341,8 @@ export default function WorkspacePage() {
                   subtitle="Append-Only Audit Trail · /audit"
                   description="检索不可篡改的操作审计追踪（建档、解析、人工改判、报告导出、权限变更），核查零留存脱敏通道状态并支持按项目筛选与 CSV 导出。"
                   scopeTag={
-                    user.is_org_admin
-                      ? "只追加 · 全机构"
+                    user.is_tenant_admin
+                      ? "只追加 · 全租户"
                       : readOnlyAuditor
                         ? "只读审计"
                         : "授权项目审计"
@@ -381,7 +383,7 @@ export default function WorkspacePage() {
             </div>
           ) : quickStudies.length === 0 ? (
             <div className="px-4 py-8 text-center text-[12.5px] text-[var(--ink-muted)]">
-              当前账号暂无授权试验项目，请联系机构管理员在「项目管理」中分配权限。
+              当前账号暂无授权试验项目，请联系租户管理员在「项目管理」中分配权限。
             </div>
           ) : (
             <div className="divide-y divide-[var(--border-subtle)]">

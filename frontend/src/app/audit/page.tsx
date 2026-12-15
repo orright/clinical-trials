@@ -237,7 +237,7 @@ function AuditPageInner() {
             <div className="md:px-5">
               <div className="text-[12px] text-[var(--ink-muted)]">多中心数据隔离守卫</div>
               <div className="mt-0.5 text-[18px] font-bold text-[var(--ink-primary)]">
-                机构 / 试验 / 中心隔离
+                租户 / 试验 / 中心隔离
               </div>
               <div className="mt-0.5 text-[12px] text-[var(--ink-secondary)]">
                 审计员默认仅可查看脱敏筛选号与审计流水，禁止解密病历原件姓名
@@ -270,6 +270,7 @@ function AuditPageInner() {
                 className="h-8 w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--ink-primary)] sm:w-auto"
               >
                 <option value="all">全部角色</option>
+                <option value="租户管理员">租户管理员</option>
                 <option value="CRA">CRA</option>
                 <option value="CRC">CRC</option>
                 <option value="项目管理员">项目管理员</option>

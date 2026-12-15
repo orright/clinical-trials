@@ -91,7 +91,7 @@ async def build_studies_out(
         (
             await db.execute(
                 select(Site)
-                .where(Site.org_id == auth.org.id, Site.study_id.in_(study_ids))
+                .where(Site.tenant_id == auth.tenant.id, Site.study_id.in_(study_ids))
                 .order_by(Site.code)
             )
         )
@@ -113,7 +113,7 @@ async def build_studies_out(
             await db.execute(
                 select(CriteriaVersion)
                 .where(
-                    CriteriaVersion.org_id == auth.org.id,
+                    CriteriaVersion.tenant_id == auth.tenant.id,
                     CriteriaVersion.study_id.in_(study_ids),
                     CriteriaVersion.status == CriteriaVersionStatus.PUBLISHED.value,
                 )
@@ -138,7 +138,7 @@ async def build_studies_out(
                 ScreeningCase.workflow_status,
                 ScreeningCase.updated_at,
             ).where(
-                ScreeningCase.org_id == auth.org.id,
+                ScreeningCase.tenant_id == auth.tenant.id,
                 ScreeningCase.study_id.in_(study_ids),
                 ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
             )
@@ -170,7 +170,7 @@ async def build_studies_out(
                     AssessmentRun.completed_at,
                 )
                 .where(
-                    AssessmentRun.org_id == auth.org.id,
+                    AssessmentRun.tenant_id == auth.tenant.id,
                     AssessmentRun.case_id.in_(scoped_case_ids),
                 )
                 .order_by(AssessmentRun.case_id, AssessmentRun.run_number.desc())
@@ -225,7 +225,7 @@ async def build_studies_out(
 
         study_memberships = auth.memberships_for_study(study.id)
         roles = list(dict.fromkeys(m.role for m in study_memberships))
-        if auth.user.is_org_admin and StudyRole.ADMIN.value not in roles:
+        if auth.user.is_tenant_admin and StudyRole.ADMIN.value not in roles:
             roles.insert(0, StudyRole.ADMIN.value)
 
         has_auditor = any(m.role == StudyRole.AUDITOR.value for m in study_memberships)
@@ -243,8 +243,8 @@ async def build_studies_out(
                 id=study.id,
                 code=study.code,
                 name=study.name,
-                org_name=auth.org.name,
-                org_code=auth.org.code,
+                tenant_name=auth.tenant.name,
+                tenant_code=auth.tenant.code,
                 sponsor_name=study.sponsor_name,
                 principal_investigator=study.principal_investigator,
                 display_pi=resolve_display_pi(study, visible_sites, is_study_wide=is_study_wide),

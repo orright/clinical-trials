@@ -124,7 +124,7 @@ export function StudyProfileCard({
   membershipsCount,
   activeTab,
   canManageStudy,
-  isOrgAdmin,
+  isTenantAdmin,
   onSelectTab,
   onSaved,
   onRequestDelete,
@@ -135,7 +135,7 @@ export function StudyProfileCard({
   membershipsCount: number;
   activeTab: StudyProjectTab;
   canManageStudy: boolean;
-  isOrgAdmin: boolean;
+  isTenantAdmin: boolean;
   onSelectTab: (tab: StudyProjectTab) => void;
   onSaved: () => Promise<void>;
   onRequestDelete: () => void;
@@ -259,11 +259,11 @@ export function StudyProfileCard({
                   {study.principal_investigator || "待维护"}
                 </strong>
               </span>
-              {study.org_name && (
+              {study.tenant_name && (
                 <span>
                   <span className="text-[var(--ink-muted)]">租户：</span>
                   <strong className="font-medium text-[var(--ink-primary)]">
-                    {study.org_name}
+                    {study.tenant_name}
                   </strong>
                 </span>
               )}
@@ -276,7 +276,7 @@ export function StudyProfileCard({
                 编辑配置
               </Button>
             )}
-            {isOrgAdmin && (
+            {isTenantAdmin && (
               <Button
                 variant="ghost"
                 size="sm"

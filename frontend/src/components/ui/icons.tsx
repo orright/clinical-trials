@@ -14,7 +14,7 @@ const baseProps: IconProps = {
   "aria-hidden": true,
 };
 
-export function OrgIcon(props: IconProps) {
+export function TenantIcon(props: IconProps) {
   return (
     <svg {...baseProps} {...props}>
       <path d="M3 21h18" />

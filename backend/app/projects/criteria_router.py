@@ -128,7 +128,7 @@ async def create_criteria_version(
         )
 
     version = CriteriaVersion(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         version_label=payload.version_label.strip(),
         status=CriteriaVersionStatus.DRAFT.value,
@@ -161,7 +161,7 @@ async def create_criteria_version(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -200,7 +200,7 @@ async def import_criteria_json(
 
     now = datetime.now(UTC)
     version = CriteriaVersion(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         version_label=request.version_label.strip(),
         status=(
@@ -237,7 +237,7 @@ async def import_criteria_json(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -305,7 +305,7 @@ async def replace_draft_criteria(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -358,7 +358,7 @@ async def publish_criteria_version(
     version.published_at = datetime.now(UTC)
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -426,7 +426,7 @@ async def delete_criteria_version(
     await db.execute(delete(CriteriaVersion).where(CriteriaVersion.id == version.id))
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,

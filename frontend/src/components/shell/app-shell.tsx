@@ -96,8 +96,8 @@ export function AppShell({
 
   const effectiveStudyId = studyContext?.activeStudyId || railStudyId || "";
   const avatarChar = user.full_name.slice(0, 1) || "U";
-  const avatarTitle = `${user.full_name} · ${user.role_label}（${user.org_name}）`;
-  const isOrgPage = pathname === "/org" || pathname.startsWith("/org/");
+  const avatarTitle = `${user.full_name} · ${user.role_label}（${user.tenant_name}）`;
+  const isTenantPage = pathname === "/tenant" || pathname.startsWith("/tenant/");
   const portalHref = studyContext?.portalTab === "reports" ? "/portal?tab=reports" : "/portal";
 
   const handleLogout = async () => {
@@ -163,16 +163,16 @@ export function AppShell({
 
         <div className="mt-auto flex flex-col items-center gap-3">
           <Link
-            href="/org"
-            title="机构与账号管理"
-            aria-current={isOrgPage ? "page" : undefined}
+            href="/tenant"
+            title="租户与账号管理"
+            aria-current={isTenantPage ? "page" : undefined}
             className={`relative flex h-9 w-9 items-center justify-center rounded-[var(--radius-lg)] transition-colors ${
-              isOrgPage
+              isTenantPage
                 ? "bg-[var(--rail-active-bg)] text-white"
                 : "text-[var(--rail-muted)] hover:text-white"
             }`}
           >
-            {isOrgPage && (
+            {isTenantPage && (
               <span className="absolute top-2 bottom-2 -left-3.5 w-[3px] rounded-r bg-[var(--rail-active-bar)]" />
             )}
             <SettingsIcon />

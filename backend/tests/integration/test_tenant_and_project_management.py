@@ -7,7 +7,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from app.audit.models import AuditLog
-from app.auth.models import Organization, User
+from app.auth.models import Tenant, User
 from app.auth.security import hash_password
 from app.cases.models import ScreeningCase
 from app.core.database import AsyncSessionLocal, engine
@@ -23,31 +23,31 @@ async def dispose_engine_per_test() -> AsyncIterator[None]:
 
 
 @pytest.mark.asyncio
-async def test_org_and_project_management_crud_and_security_guards() -> None:
+async def test_tenant_and_project_management_crud_and_security_guards() -> None:
     suffix = uuid.uuid4().hex[:8]
     password = f"OrgAdm!{suffix}"
     admin_email = f"org-adm-{suffix}@synthetic-org.local"
     other_org_email = f"other-adm-{suffix}@synthetic-org.local"
 
     async with AsyncSessionLocal() as db:
-        org1 = Organization(code=f"ORG1-{suffix}", name=f"机构一-{suffix}")
-        org2 = Organization(code=f"ORG2-{suffix}", name=f"机构二-{suffix}")
+        org1 = Tenant(code=f"ORG1-{suffix}", name=f"租户一-{suffix}")
+        org2 = Tenant(code=f"ORG2-{suffix}", name=f"租户二-{suffix}")
         db.add_all([org1, org2])
         await db.flush()
         pw_hash = hash_password(password)
         u_adm = User(
-            org_id=org1.id,
+            tenant_id=org1.id,
             email=admin_email,
-            full_name="机构管理员甲",
+            full_name="租户管理员甲",
             password_hash=pw_hash,
-            is_org_admin=True,
+            is_tenant_admin=True,
         )
         u_other = User(
-            org_id=org2.id,
+            tenant_id=org2.id,
             email=other_org_email,
-            full_name="他机构管理员",
+            full_name="他租户管理员",
             password_hash=pw_hash,
-            is_org_admin=True,
+            is_tenant_admin=True,
         )
         db.add_all([u_adm, u_other])
         await db.commit()
@@ -65,12 +65,12 @@ async def test_org_and_project_management_crud_and_security_guards() -> None:
         adm_h = {"Authorization": f"Bearer {adm_tok}"}
 
         # 1. Org overview + rename
-        ov = await client.get("/api/v1/org", headers=adm_h)
+        ov = await client.get("/api/v1/tenant", headers=adm_h)
         assert ov.status_code == 200
-        assert ov.json()["can_manage_org"] is True
+        assert ov.json()["can_manage_tenant"] is True
 
         renamed = await client.patch(
-            "/api/v1/org",
+            "/api/v1/tenant",
             headers=adm_h,
             json={"name": f"华东临床研究中心-{suffix}"},
         )
@@ -81,26 +81,26 @@ async def test_org_and_project_management_crud_and_security_guards() -> None:
         pm_email = f"pm-{suffix}@synthetic-org.local"
         cra_email = f"cra-{suffix}@synthetic-org.local"
         pm_res = await client.post(
-            "/api/v1/org/users",
+            "/api/v1/tenant/users",
             headers=adm_h,
             json={
                 "email": pm_email,
                 "full_name": "项目经理乙",
                 "password": password,
-                "is_org_admin": False,
+                "is_tenant_admin": False,
             },
         )
         assert pm_res.status_code == 201, pm_res.text
         pm_id = pm_res.json()["id"]
 
         cra_res = await client.post(
-            "/api/v1/org/users",
+            "/api/v1/tenant/users",
             headers=adm_h,
             json={
                 "email": cra_email,
                 "full_name": "监查员丙",
                 "password": password,
-                "is_org_admin": False,
+                "is_tenant_admin": False,
             },
         )
         assert cra_res.status_code == 201, cra_res.text
@@ -109,23 +109,23 @@ async def test_org_and_project_management_crud_and_security_guards() -> None:
         # Anti-lockout guard: org admin cannot deactivate self or remove own admin flag
         assert (
             await client.patch(
-                f"/api/v1/org/users/{admin_id}",
+                f"/api/v1/tenant/users/{admin_id}",
                 headers=adm_h,
                 json={"is_active": False},
             )
         ).status_code == 422
         assert (
             await client.patch(
-                f"/api/v1/org/users/{admin_id}",
+                f"/api/v1/tenant/users/{admin_id}",
                 headers=adm_h,
-                json={"is_org_admin": False},
+                json={"is_tenant_admin": False},
             )
         ).status_code == 422
 
         # Cross-org isolation: cannot patch user from org2
         assert (
             await client.patch(
-                f"/api/v1/org/users/{other_user_id}",
+                f"/api/v1/tenant/users/{other_user_id}",
                 headers=adm_h,
                 json={"full_name": "越权修改"},
             )
@@ -191,10 +191,10 @@ async def test_org_and_project_management_crud_and_security_guards() -> None:
         ).json()["access_token"]
         pm_h = {"Authorization": f"Bearer {pm_tok}"}
 
-        assert (await client.get("/api/v1/org/users", headers=pm_h)).status_code == 200
+        assert (await client.get("/api/v1/tenant/users", headers=pm_h)).status_code == 200
         assert (
             await client.post(
-                "/api/v1/org/users",
+                "/api/v1/tenant/users",
                 headers=pm_h,
                 json={"email": f"x-{suffix}@a.b", "full_name": "X", "password": password},
             )
@@ -218,7 +218,7 @@ async def test_org_and_project_management_crud_and_security_guards() -> None:
 
         # Deactivating CRA blocks subsequent login
         deact = await client.patch(
-            f"/api/v1/org/users/{cra_id}",
+            f"/api/v1/tenant/users/{cra_id}",
             headers=adm_h,
             json={"is_active": False},
         )
@@ -231,14 +231,18 @@ async def test_org_and_project_management_crud_and_security_guards() -> None:
         # Verify append-only audit logs recorded
         async with AsyncSessionLocal() as db:
             codes = set(
-                (await db.execute(select(AuditLog.action_code).where(AuditLog.org_id == org1_id)))
+                (
+                    await db.execute(
+                        select(AuditLog.action_code).where(AuditLog.tenant_id == org1_id)
+                    )
+                )
                 .scalars()
                 .all()
             )
             assert {
-                "ORG_UPDATED",
-                "ORG_USER_CREATED",
-                "ORG_USER_UPDATED",
+                "TENANT_UPDATED",
+                "TENANT_USER_CREATED",
+                "TENANT_USER_UPDATED",
                 "STUDY_UPDATED",
                 "SITE_UPDATED",
                 "MEMBERSHIP_REVOKED",
@@ -246,34 +250,34 @@ async def test_org_and_project_management_crud_and_security_guards() -> None:
 
 
 @pytest.mark.asyncio
-async def test_org_create_delete_study_delete_and_criteria_delete() -> None:
+async def test_tenant_create_delete_study_delete_and_criteria_delete() -> None:
     suffix = uuid.uuid4().hex[:8]
     password = f"DelAdm!{suffix}"
     admin_email = f"del-adm-{suffix}@synthetic-org.local"
     pm_email = f"del-pm-{suffix}@synthetic-org.local"
 
     async with AsyncSessionLocal() as db:
-        org = Organization(code=f"ORG-MAIN-{suffix}", name=f"主机构-{suffix}")
+        org = Tenant(code=f"ORG-MAIN-{suffix}", name=f"主租户-{suffix}")
         db.add(org)
         await db.flush()
         pw_hash = hash_password(password)
         u_adm = User(
-            org_id=org.id,
+            tenant_id=org.id,
             email=admin_email,
-            full_name="主机构管理员",
+            full_name="主租户管理员",
             password_hash=pw_hash,
-            is_org_admin=True,
+            is_tenant_admin=True,
         )
         u_pm = User(
-            org_id=org.id,
+            tenant_id=org.id,
             email=pm_email,
             full_name="普通成员",
             password_hash=pw_hash,
-            is_org_admin=False,
+            is_tenant_admin=False,
         )
         db.add_all([u_adm, u_pm])
         await db.commit()
-        org_id = org.id
+        tenant_id = org.id
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -290,50 +294,52 @@ async def test_org_create_delete_study_delete_and_criteria_delete() -> None:
         pm_h = {"Authorization": f"Bearer {pm_tok}"}
 
         # 1. Org create/list/delete + guards
-        assert (await client.get("/api/v1/org/list", headers=pm_h)).status_code == 403
+        assert (await client.get("/api/v1/tenant/list", headers=pm_h)).status_code == 403
         assert (
             await client.post(
-                "/api/v1/org",
+                "/api/v1/tenant",
                 headers=pm_h,
-                json={"code": f"NO-{suffix}", "name": "无权机构"},
+                json={"code": f"NO-{suffix}", "name": "无权租户"},
             )
         ).status_code == 403
 
         new_org_admin_email = f"sub-adm-{suffix}@synthetic-org.local"
         created_org = await client.post(
-            "/api/v1/org",
+            "/api/v1/tenant",
             headers=adm_h,
             json={
                 "code": f"ORG-SUB-{suffix}",
-                "name": f"新建子机构-{suffix}",
+                "name": f"新建子租户-{suffix}",
                 "admin_email": new_org_admin_email,
-                "admin_full_name": "子机构管理员",
+                "admin_full_name": "子租户管理员",
                 "admin_password": password,
             },
         )
         assert created_org.status_code == 201, created_org.text
-        sub_org_id = created_org.json()["id"]
+        sub_tenant_id = created_org.json()["id"]
         assert created_org.json()["user_count"] == 1
 
         # Duplicate org code -> 409
         dup_org = await client.post(
-            "/api/v1/org",
+            "/api/v1/tenant",
             headers=adm_h,
             json={"code": f"ORG-SUB-{suffix}", "name": "重复编号"},
         )
         assert dup_org.status_code == 409
 
         # List includes both main & sub org
-        org_list = await client.get("/api/v1/org/list", headers=adm_h)
+        org_list = await client.get("/api/v1/tenant/list", headers=adm_h)
         assert org_list.status_code == 200
         ids = {o["id"] for o in org_list.json()}
-        assert str(org_id) in ids and sub_org_id in ids
+        assert str(tenant_id) in ids and sub_tenant_id in ids
 
         # Cannot delete current org -> 422
-        assert (await client.delete(f"/api/v1/org/{org_id}", headers=adm_h)).status_code == 422
+        assert (
+            await client.delete(f"/api/v1/tenant/{tenant_id}", headers=adm_h)
+        ).status_code == 422
 
         # Delete newly created unused org -> 204
-        del_org = await client.delete(f"/api/v1/org/{sub_org_id}", headers=adm_h)
+        del_org = await client.delete(f"/api/v1/tenant/{sub_tenant_id}", headers=adm_h)
         assert del_org.status_code == 204, del_org.text
 
         # 2. Study + Criteria import + Criteria delete (unused OK, referenced by run 409)
@@ -382,7 +388,7 @@ async def test_org_create_delete_study_delete_and_criteria_delete() -> None:
 
         async with AsyncSessionLocal() as db:
             case = ScreeningCase(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(study_id),
                 site_id=uuid.UUID(site_id),
                 screening_id=f"SC-{suffix}",
@@ -391,7 +397,7 @@ async def test_org_create_delete_study_delete_and_criteria_delete() -> None:
             db.add(case)
             await db.flush()
             run = AssessmentRun(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(study_id),
                 site_id=uuid.UUID(site_id),
                 case_id=case.id,
@@ -420,13 +426,17 @@ async def test_org_create_delete_study_delete_and_criteria_delete() -> None:
         # Verify audit events were appended cleanly
         async with AsyncSessionLocal() as db:
             codes = set(
-                (await db.execute(select(AuditLog.action_code).where(AuditLog.org_id == org_id)))
+                (
+                    await db.execute(
+                        select(AuditLog.action_code).where(AuditLog.tenant_id == tenant_id)
+                    )
+                )
                 .scalars()
                 .all()
             )
             assert {
-                "ORG_CREATED",
-                "ORG_DELETED",
+                "TENANT_CREATED",
+                "TENANT_DELETED",
                 "CRITERIA_VERSION_DELETED",
                 "STUDY_DELETED",
             }.issubset(codes)

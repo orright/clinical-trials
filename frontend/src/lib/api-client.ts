@@ -12,12 +12,12 @@ export interface ApiMembership {
 
 export interface ApiUserProfile {
   id: string;
-  org_id: string;
-  org_name: string;
-  org_code?: string;
+  tenant_id: string;
+  tenant_name: string;
+  tenant_code?: string;
   email: string;
   full_name: string;
-  is_org_admin: boolean;
+  is_tenant_admin: boolean;
   role_label: string;
   memberships: ApiMembership[];
 }
@@ -49,8 +49,8 @@ export interface ApiStudy {
   id: string;
   code: string;
   name: string;
-  org_name?: string;
-  org_code?: string;
+  tenant_name?: string;
+  tenant_code?: string;
   sponsor_name?: string;
   principal_investigator?: string;
   display_pi?: string;

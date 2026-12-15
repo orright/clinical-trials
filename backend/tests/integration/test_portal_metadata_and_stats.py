@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.auth.models import Organization, User
+from app.auth.models import Tenant, User
 from app.auth.security import hash_password
 from app.cases.models import CaseWorkflowStatus, ScreeningCase
 from app.core.database import AsyncSessionLocal, engine
@@ -31,46 +31,46 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
     cra_s3_email = f"portal-cra-s3-{suffix}@synthetic-org.local"
 
     async with AsyncSessionLocal() as db:
-        org = Organization(code=f"ORG-P-{suffix}", name=f"华东研究联盟-{suffix}")
+        org = Tenant(code=f"ORG-P-{suffix}", name=f"星海临床研发-{suffix}")
         db.add(org)
         await db.flush()
         pw_hash = hash_password(password)
         u_adm = User(
-            org_id=org.id,
+            tenant_id=org.id,
             email=admin_email,
             full_name="管理员甲",
             password_hash=pw_hash,
-            is_org_admin=True,
+            is_tenant_admin=True,
         )
         u_cra_s2 = User(
-            org_id=org.id,
+            tenant_id=org.id,
             email=cra_s2_email,
             full_name="监查员二中心",
             password_hash=pw_hash,
-            is_org_admin=False,
+            is_tenant_admin=False,
         )
         u_cra_s3 = User(
-            org_id=org.id,
+            tenant_id=org.id,
             email=cra_s3_email,
             full_name="监查员三中心",
             password_hash=pw_hash,
-            is_org_admin=False,
+            is_tenant_admin=False,
         )
         db.add_all([u_adm, u_cra_s2, u_cra_s3])
         await db.commit()
-        org_id = org.id
+        tenant_id = org.id
         adm_uid = u_adm.id
         cra_s2_uid = str(u_cra_s2.id)
         cra_s3_uid = str(u_cra_s3.id)
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Login admin and verify org_code returned on profile
+        # Login admin and verify tenant_code returned on profile
         login_res = await client.post(
             "/api/v1/auth/login", json={"email": admin_email, "password": password}
         )
         assert login_res.status_code == 200
-        assert login_res.json()["user"]["org_code"] == f"ORG-P-{suffix}"
+        assert login_res.json()["user"]["tenant_code"] == f"ORG-P-{suffix}"
         adm_h = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
 
         # 1. Create study with sponsor_name & principal_investigator
@@ -91,8 +91,8 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
         assert s1_data["sponsor_name"] == "华东生物制药有限公司"
         assert s1_data["principal_investigator"] == "张明远 主任医师"
         assert s1_data["display_pi"] == "张明远 主任医师"
-        assert s1_data["org_name"] == f"华东研究联盟-{suffix}"
-        assert s1_data["org_code"] == f"ORG-P-{suffix}"
+        assert s1_data["tenant_name"] == f"星海临床研发-{suffix}"
+        assert s1_data["tenant_code"] == f"ORG-P-{suffix}"
 
         # Create a second study to verify audit study_id filtering isolation
         create_s2 = await client.post(
@@ -187,7 +187,7 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
         # 3. Seed synthetic cases across Site 01 & Site 02 (including deleting case!)
         async with AsyncSessionLocal() as db:
             cv = CriteriaVersion(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(s1_id),
                 version_label="V1.0",
                 status=CriteriaVersionStatus.PUBLISHED.value,
@@ -199,7 +199,7 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
 
             # Site 01: 1 finalized (reviewed) + 1 deleting (must be excluded)
             c_s1_done = ScreeningCase(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(s1_id),
                 site_id=uuid.UUID(site1["id"]),
                 screening_id=f"S01-{suffix[:4]}1",
@@ -207,7 +207,7 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
                 workflow_status=CaseWorkflowStatus.FINALIZED.value,
             )
             c_s1_del = ScreeningCase(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(s1_id),
                 site_id=uuid.UUID(site1["id"]),
                 screening_id=f"S01-{suffix[:4]}9",
@@ -216,7 +216,7 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
             )
             # Site 02: 1 pending + 1 in_review (open + completed run) + 1 reviewed (finalized)
             c_s2_pend = ScreeningCase(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(s1_id),
                 site_id=uuid.UUID(site2["id"]),
                 screening_id=f"S02-{suffix[:4]}1",
@@ -224,7 +224,7 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
                 workflow_status=CaseWorkflowStatus.OPEN.value,
             )
             c_s2_inrev = ScreeningCase(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(s1_id),
                 site_id=uuid.UUID(site2["id"]),
                 screening_id=f"S02-{suffix[:4]}2",
@@ -232,7 +232,7 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
                 workflow_status=CaseWorkflowStatus.OPEN.value,
             )
             c_s2_done = ScreeningCase(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(s1_id),
                 site_id=uuid.UUID(site2["id"]),
                 screening_id=f"S02-{suffix[:4]}3",
@@ -243,7 +243,7 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
             await db.flush()
 
             run_s1 = AssessmentRun(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(s1_id),
                 site_id=uuid.UUID(site1["id"]),
                 case_id=c_s1_done.id,
@@ -254,7 +254,7 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
                 completed_at=datetime(2026, 12, 14, 10, 0, tzinfo=UTC),
             )
             run_s2_inrev = AssessmentRun(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(s1_id),
                 site_id=uuid.UUID(site2["id"]),
                 case_id=c_s2_inrev.id,
@@ -265,7 +265,7 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
                 completed_at=datetime(2026, 12, 15, 8, 0, tzinfo=UTC),
             )
             run_s2_done = AssessmentRun(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(s1_id),
                 site_id=uuid.UUID(site2["id"]),
                 case_id=c_s2_done.id,

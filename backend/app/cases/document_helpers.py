@@ -137,7 +137,7 @@ async def load_active_case(
     case = await db.get(ScreeningCase, case_id)
     if (
         case is None
-        or case.org_id != auth.org.id
+        or case.tenant_id != auth.tenant.id
         or case.workflow_status == CaseWorkflowStatus.DELETING.value
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
@@ -216,7 +216,7 @@ async def verify_quarantine_and_promote(
             detail=doc.error_message,
         )
 
-    verified_key = f"cases/{case.org_id}/{case.id}/{doc.id}/source.{meta.detected_extension}"
+    verified_key = f"cases/{case.tenant_id}/{case.id}/{doc.id}/source.{meta.detected_extension}"
     try:
         await storage.copy_object(doc.quarantine_key, verified_key)
         await storage.delete_object(doc.quarantine_key)
@@ -240,7 +240,7 @@ async def verify_quarantine_and_promote(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=case.study_id,
         site_id=case.site_id,
         actor_user_id=auth.user.id,

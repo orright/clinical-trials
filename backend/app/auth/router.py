@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import record_audit_event
 from app.auth.deps import AuthContext, get_auth_context
-from app.auth.models import Organization, RefreshToken, User
+from app.auth.models import RefreshToken, Tenant, User
 from app.auth.security import (
     create_access_token,
     decode_access_token,
@@ -44,12 +44,12 @@ class MembershipOut(BaseModel):
 
 class UserProfileOut(BaseModel):
     id: uuid.UUID
-    org_id: uuid.UUID
-    org_name: str
-    org_code: str = ""
+    tenant_id: uuid.UUID
+    tenant_name: str
+    tenant_code: str = ""
     email: str
     full_name: str
-    is_org_admin: bool
+    is_tenant_admin: bool
     role_label: str
     memberships: list[MembershipOut]
 
@@ -82,12 +82,12 @@ async def _build_profile(db: AsyncSession, auth: AuthContext) -> UserProfileOut:
     _ = db
     return UserProfileOut(
         id=auth.user.id,
-        org_id=auth.org.id,
-        org_name=auth.org.name,
-        org_code=auth.org.code,
+        tenant_id=auth.tenant.id,
+        tenant_name=auth.tenant.name,
+        tenant_code=auth.tenant.code,
         email=auth.user.email,
         full_name=auth.user.full_name,
-        is_org_admin=auth.user.is_org_admin,
+        is_tenant_admin=auth.user.is_tenant_admin,
         role_label=auth.primary_role_label(),
         memberships=[
             MembershipOut(
@@ -114,7 +114,7 @@ async def login(
     if user is None or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="机构邮箱或密码错误",
+            detail="登录邮箱或密码错误",
         )
 
     now = datetime.now(UTC)
@@ -130,7 +130,7 @@ async def login(
             user.locked_until = now + timedelta(minutes=LOCKOUT_MINUTES)
         await record_audit_event(
             db,
-            org_id=user.org_id,
+            tenant_id=user.tenant_id,
             actor_user_id=user.id,
             actor_name=user.full_name,
             actor_role="未认证会话",
@@ -142,7 +142,7 @@ async def login(
         await db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="机构邮箱或密码错误",
+            detail="登录邮箱或密码错误",
         )
 
     user.failed_login_attempts = 0
@@ -158,34 +158,34 @@ async def login(
         )
     )
 
-    org = await db.get(Organization, user.org_id)
-    if org is None:
+    tenant = await db.get(Tenant, user.tenant_id)
+    if tenant is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="所属机构不存在",
+            detail="所属租户不存在",
         )
     mem_result = await db.execute(
         select(StudyMembership).where(
             StudyMembership.user_id == user.id,
-            StudyMembership.org_id == org.id,
+            StudyMembership.tenant_id == tenant.id,
         )
     )
-    auth_ctx = AuthContext(user=user, org=org, memberships=list(mem_result.scalars().all()))
+    auth_ctx = AuthContext(user=user, tenant=tenant, memberships=list(mem_result.scalars().all()))
 
     await record_audit_event(
         db,
-        org_id=org.id,
+        tenant_id=tenant.id,
         actor_user_id=user.id,
         actor_name=user.full_name,
         actor_role=auth_ctx.primary_role_label(),
         action_code="AUTH_LOGIN_SUCCESS",
-        action_label="机构账号登录",
+        action_label="租户账号登录",
         target_label=user.email,
         detail="密码验证通过，已签发受控会话令牌",
     )
     await db.commit()
 
-    access_token, expires_in = create_access_token(user.id, org.id)
+    access_token, expires_in = create_access_token(user.id, tenant.id)
     _set_refresh_cookie(response, raw_refresh)
     return TokenResponse(
         access_token=access_token,
@@ -219,7 +219,6 @@ async def refresh_session(
         )
 
     if stored.revoked_at is not None:
-        # Refresh token replay detected: revoke all active refresh tokens for this user
         await db.execute(
             update(RefreshToken)
             .where(
@@ -232,7 +231,7 @@ async def refresh_session(
         if replayed_user is not None:
             await record_audit_event(
                 db,
-                org_id=replayed_user.org_id,
+                tenant_id=replayed_user.tenant_id,
                 actor_user_id=replayed_user.id,
                 actor_name=replayed_user.full_name,
                 actor_role="安全告警",
@@ -263,7 +262,6 @@ async def refresh_session(
             detail="账号已临时锁定，无法刷新会话",
         )
 
-    # Rotate refresh token
     stored.revoked_at = now
     new_raw, new_hash = generate_refresh_token()
     settings = get_settings()
@@ -275,22 +273,22 @@ async def refresh_session(
         )
     )
 
-    org = await db.get(Organization, user.org_id)
-    if org is None:
+    tenant = await db.get(Tenant, user.tenant_id)
+    if tenant is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="所属机构不存在",
+            detail="所属租户不存在",
         )
     mem_result = await db.execute(
         select(StudyMembership).where(
             StudyMembership.user_id == user.id,
-            StudyMembership.org_id == org.id,
+            StudyMembership.tenant_id == tenant.id,
         )
     )
-    auth_ctx = AuthContext(user=user, org=org, memberships=list(mem_result.scalars().all()))
+    auth_ctx = AuthContext(user=user, tenant=tenant, memberships=list(mem_result.scalars().all()))
     await db.commit()
 
-    access_token, expires_in = create_access_token(user.id, org.id)
+    access_token, expires_in = create_access_token(user.id, tenant.id)
     _set_refresh_cookie(response, new_raw)
     return TokenResponse(
         access_token=access_token,
@@ -329,18 +327,20 @@ async def logout(
 
     if actor_user_id is not None:
         user = await db.get(User, actor_user_id)
-        org = await db.get(Organization, user.org_id) if user is not None else None
-        if user is not None and org is not None:
+        tenant = await db.get(Tenant, user.tenant_id) if user is not None else None
+        if user is not None and tenant is not None:
             mem_result = await db.execute(
                 select(StudyMembership).where(
                     StudyMembership.user_id == user.id,
-                    StudyMembership.org_id == org.id,
+                    StudyMembership.tenant_id == tenant.id,
                 )
             )
-            auth_ctx = AuthContext(user=user, org=org, memberships=list(mem_result.scalars().all()))
+            auth_ctx = AuthContext(
+                user=user, tenant=tenant, memberships=list(mem_result.scalars().all())
+            )
             await record_audit_event(
                 db,
-                org_id=org.id,
+                tenant_id=tenant.id,
                 actor_user_id=user.id,
                 actor_name=user.full_name,
                 actor_role=auth_ctx.primary_role_label(),

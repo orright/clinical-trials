@@ -49,8 +49,8 @@ async def list_studies(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[StudyOut]:
-    query = select(Study).where(Study.org_id == auth.org.id).order_by(Study.created_at.desc())
-    if not auth.user.is_org_admin:
+    query = select(Study).where(Study.tenant_id == auth.tenant.id).order_by(Study.created_at.desc())
+    if not auth.user.is_tenant_admin:
         allowed_study_ids = {m.study_id for m in auth.memberships}
         if not allowed_study_ids:
             return []
@@ -66,14 +66,14 @@ async def create_study(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> StudyOut:
-    if not auth.user.is_org_admin:
+    if not auth.user.is_tenant_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅机构管理员可创建试验项目",
+            detail="仅租户管理员可创建试验项目",
         )
 
     study = Study(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         code=payload.code.strip(),
         name=payload.name.strip(),
         sponsor_name=payload.sponsor_name.strip(),
@@ -87,12 +87,12 @@ async def create_study(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="试验项目编号在当前机构下已存在",
+            detail="试验项目编号在当前租户下已存在",
         ) from exc
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -149,7 +149,7 @@ async def update_study(
     if changes:
         await record_audit_event(
             db,
-            org_id=auth.org.id,
+            tenant_id=auth.tenant.id,
             study_id=study.id,
             actor_user_id=auth.user.id,
             actor_name=auth.user.full_name,
@@ -170,15 +170,17 @@ async def delete_study(
     db: AsyncSession = Depends(get_db),
 ) -> StudyDeleteReceiptOut:
     """Permanently delete a study and purge all associated cases, storage objects, and versions."""
-    if not auth.user.is_org_admin:
+    if not auth.user.is_tenant_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅机构管理员可删除试验项目",
+            detail="仅租户管理员可删除试验项目",
         )
 
     study = (
         await db.execute(
-            select(Study).where(Study.id == study_id, Study.org_id == auth.org.id).with_for_update()
+            select(Study)
+            .where(Study.id == study_id, Study.tenant_id == auth.tenant.id)
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if study is None:
@@ -205,9 +207,9 @@ async def delete_study(
         redis = get_redis()
         for cid in case_ids:
             await mark_case_cancelled(cid)
-            total_purged += await storage.delete_prefix(f"quarantine/{auth.org.id}/{cid}/")
-            total_purged += await storage.delete_prefix(f"cases/{auth.org.id}/{cid}/")
-            evict_preview_cache_prefix(f"cases/{auth.org.id}/{cid}/")
+            total_purged += await storage.delete_prefix(f"quarantine/{auth.tenant.id}/{cid}/")
+            total_purged += await storage.delete_prefix(f"cases/{auth.tenant.id}/{cid}/")
+            evict_preview_cache_prefix(f"cases/{auth.tenant.id}/{cid}/")
             await redis.delete(sse_log_key(cid), cancel_case_key(cid))
 
         # Delete cases first so cascaded assessment_runs do not hit criteria_versions RESTRICT FK
@@ -216,7 +218,7 @@ async def delete_study(
     await db.execute(delete(Study).where(Study.id == study.id))
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -249,7 +251,7 @@ async def create_site(
         db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
     )
     site = Site(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         code=payload.code.strip(),
         name=payload.name.strip(),
@@ -268,7 +270,7 @@ async def create_site(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         site_id=site.id,
         actor_user_id=auth.user.id,
@@ -324,7 +326,7 @@ async def update_site(
     if changes:
         await record_audit_event(
             db,
-            org_id=auth.org.id,
+            tenant_id=auth.tenant.id,
             study_id=study.id,
             site_id=site.id,
             actor_user_id=auth.user.id,

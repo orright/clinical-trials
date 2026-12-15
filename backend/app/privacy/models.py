@@ -9,14 +9,14 @@ from app.core.database import Base
 
 
 class PiiVaultEntry(Base):
-    """AES-256-GCM encrypted PII mapping per screening case (AAD bound to org_id:case_id)."""
+    """AES-256-GCM encrypted PII mapping per screening case (AAD bound to tenant_id:case_id)."""
 
     __tablename__ = "pii_vault_entries"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    org_id: Mapped[uuid.UUID] = mapped_column(
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="CASCADE"),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )

@@ -62,11 +62,11 @@ async def presign_quarantine_upload(
     safe_name = sanitize_filename(payload.filename)
     safe_ext = extract_safe_ext(safe_name)
     doc_id = uuid.uuid4()
-    quarantine_key = f"quarantine/{case.org_id}/{case.id}/{doc_id}/upload.{safe_ext}"
+    quarantine_key = f"quarantine/{case.tenant_id}/{case.id}/{doc_id}/upload.{safe_ext}"
 
     doc = CaseDocument(
         id=doc_id,
-        org_id=case.org_id,
+        tenant_id=case.tenant_id,
         study_id=case.study_id,
         site_id=case.site_id,
         case_id=case.id,
@@ -138,7 +138,7 @@ async def direct_quarantine_upload(
     raw_bytes = await file.read()
 
     doc_id = uuid.uuid4()
-    quarantine_key = f"quarantine/{case.org_id}/{case.id}/{doc_id}/upload.{safe_ext}"
+    quarantine_key = f"quarantine/{case.tenant_id}/{case.id}/{doc_id}/upload.{safe_ext}"
     storage = get_storage_service()
     try:
         await storage.put_bytes(
@@ -152,7 +152,7 @@ async def direct_quarantine_upload(
 
     doc = CaseDocument(
         id=doc_id,
-        org_id=case.org_id,
+        tenant_id=case.tenant_id,
         study_id=case.study_id,
         site_id=case.site_id,
         case_id=case.id,
@@ -193,7 +193,7 @@ async def cancel_document_parse(
         doc.parse_status = DocumentParseStatus.CANCELLED.value
         await record_audit_event(
             db,
-            org_id=auth.org.id,
+            tenant_id=auth.tenant.id,
             study_id=case.study_id,
             site_id=case.site_id,
             actor_user_id=auth.user.id,
@@ -240,7 +240,7 @@ async def retry_document_parse(
     doc.error_message = ""
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=case.study_id,
         site_id=case.site_id,
         actor_user_id=auth.user.id,
@@ -274,7 +274,7 @@ async def list_document_pages(
     if include_raw:
         await record_audit_event(
             db,
-            org_id=auth.org.id,
+            tenant_id=auth.tenant.id,
             study_id=case.study_id,
             site_id=case.site_id,
             actor_user_id=auth.user.id,
@@ -349,7 +349,7 @@ async def restore_filtered_page(
         await _refresh_case_privacy_and_demographics(db, case, strict_pii_redaction=strict_pii)
         await record_audit_event(
             db,
-            org_id=auth.org.id,
+            tenant_id=auth.tenant.id,
             study_id=case.study_id,
             site_id=case.site_id,
             actor_user_id=auth.user.id,
@@ -414,7 +414,7 @@ async def get_document_page_image(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=case.study_id,
         site_id=case.site_id,
         actor_user_id=auth.user.id,
@@ -457,7 +457,7 @@ async def get_document_original_file(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=case.study_id,
         site_id=case.site_id,
         actor_user_id=auth.user.id,

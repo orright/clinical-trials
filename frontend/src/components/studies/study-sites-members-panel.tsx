@@ -8,8 +8,8 @@ import {
   grantStudyMembershipApi,
   revokeStudyMembershipApi,
   updateSiteApi,
-  type ApiOrgUser,
   type ApiStudyMembership,
+  type ApiTenantUser,
   type StudyRoleCode,
 } from "@/lib/api-admin";
 import { ApiError, type ApiSite, type ApiStudy } from "@/lib/api-client";
@@ -274,7 +274,7 @@ export function StudySitesPanel({
 export function StudyMembershipsPanel({
   study,
   memberships,
-  orgUsers,
+  tenantUsers,
   canManage,
   onChanged,
   onNotice,
@@ -282,7 +282,7 @@ export function StudyMembershipsPanel({
 }: {
   study: ApiStudy;
   memberships: ApiStudyMembership[];
-  orgUsers: ApiOrgUser[];
+  tenantUsers: ApiTenantUser[];
   canManage: boolean;
   onChanged: () => Promise<void>;
   onNotice: (msg: string) => void;
@@ -298,7 +298,7 @@ export function StudyMembershipsPanel({
 
   const handleGrant = async () => {
     if (!userId) {
-      onError("请先选择机构成员");
+      onError("请先选择租户成员");
       return;
     }
     setSaving(true);
@@ -343,14 +343,14 @@ export function StudyMembershipsPanel({
         <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-toolbar)]/70 p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="text-[12px]">
-              <span className="text-[var(--ink-secondary)]">选择机构成员 *</span>
+              <span className="text-[var(--ink-secondary)]">选择租户成员 *</span>
               <select
                 value={userId}
                 onChange={(e) => setUserId(e.target.value)}
                 className="mt-1 h-8 w-full rounded border border-[var(--border-strong)] bg-white px-2"
               >
                 <option value="">请选择成员…</option>
-                {orgUsers
+                {tenantUsers
                   .filter((u) => u.is_active)
                   .map((u) => (
                     <option key={u.id} value={u.id}>

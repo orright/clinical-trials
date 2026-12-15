@@ -12,7 +12,7 @@ type LoginTab = "email" | "quick";
 const SHOW_DEMO_ROLES = process.env.NODE_ENV === "development";
 
 const DEV_ACCOUNTS = [
-  { label: "机构管理员 · 沈默", email: "admin@huadong-ped.org", scope: "全机构 / 全部项目" },
+  { label: "租户管理员 · 沈默", email: "admin@huadong-ped.org", scope: "全租户 / 全部项目" },
   { label: "项目经理 PM · 周岚", email: "zhoulan.pm@huadong-ped.org", scope: "全项目配置与监查" },
   { label: "Site 02 CRA · 林清", email: "linqing.cra@huadong-ped.org", scope: "Site 02 复核" },
   { label: "Site 02 CRC · 陈宁", email: "chenning.crc@huadong-ped.org", scope: "Site 02 原件可见" },
@@ -160,7 +160,7 @@ function LoginPageInner() {
           {SHOW_DEMO_ROLES && tab === "quick" && (
             <div className="mt-5 space-y-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-toolbar)] p-2.5">
               <div className="px-1 text-[11.5px] text-[var(--ink-muted)]">
-                点击一键填充开发环境机构账号（默认密码 CraDev!2026）
+                点击一键填充开发环境测试账号（默认密码 CraDev!2026）
               </div>
               {DEV_ACCOUNTS.map((acc) => (
                 <button
@@ -184,7 +184,7 @@ function LoginPageInner() {
           <form onSubmit={handleSubmit} className="mt-7 space-y-6">
             <label className="block">
               <span className="block text-[12px] font-medium text-[var(--ink-muted)]">
-                {lang === "zh" ? "账号" : "Institutional Email"}
+                {lang === "zh" ? "账号" : "Account Email"}
               </span>
               <input
                 type="email"
@@ -276,7 +276,7 @@ function LoginPageInner() {
                 }
                 className="cursor-pointer transition-colors hover:text-[var(--brand)]"
               >
-                {lang === "zh" ? "申请机构授权" : "Request Access"}
+                {lang === "zh" ? "申请租户授权" : "Request Access"}
               </button>
             </div>
           </form>

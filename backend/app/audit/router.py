@@ -54,9 +54,9 @@ async def _query_scoped_logs(
     study_id: uuid.UUID | None,
     limit: int,
 ) -> list[AuditLog]:
-    stmt = select(AuditLog).where(AuditLog.org_id == auth.org.id)
+    stmt = select(AuditLog).where(AuditLog.tenant_id == auth.tenant.id)
 
-    if not auth.user.is_org_admin:
+    if not auth.user.is_tenant_admin:
         study_wide_ids: set[uuid.UUID] = {m.study_id for m in auth.memberships if m.site_id is None}
         site_scoped_by_study: dict[uuid.UUID, set[uuid.UUID]] = {}
         for m in auth.memberships:

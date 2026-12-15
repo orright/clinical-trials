@@ -11,17 +11,17 @@ import {
   ArrowLeftIcon,
   AuditIcon,
   LogoutIcon,
-  OrgIcon,
   ReportIcon,
   ReviewIcon,
   SearchIcon,
   StudyIcon,
+  TenantIcon,
 } from "@/components/ui/icons";
 import { ApiError, fetchStudiesApi, logoutApi, type ApiStudy } from "@/lib/api-client";
 import {
   buildStudyHref,
-  canManageOrg,
   canManageStudies,
+  canManageTenant,
   canViewAudit,
   isReadOnlyAuditor,
   recordRecentStudy,
@@ -77,7 +77,7 @@ function PortalPageInner() {
           s.name,
           s.code,
           s.sponsor_name ?? "",
-          s.org_name ?? "",
+          s.tenant_name ?? "",
           resolveStudyPi(s),
           s.principal_investigator ?? "",
         ]
@@ -152,13 +152,13 @@ function PortalPageInner() {
   );
 
   const showStudiesLink = canManageStudies(user);
-  const showOrgLink = canManageOrg(user);
+  const showTenantLink = canManageTenant(user);
   const showAuditLink = canViewAudit(user);
   const readOnlyAuditor = isReadOnlyAuditor(user);
   const avatarChar = user.full_name.slice(0, 1) || "U";
 
-  const userScopeHint = user.is_org_admin
-    ? "本机构全部试验项目"
+  const userScopeHint = user.is_tenant_admin
+    ? "当前租户全部试验项目"
     : readOnlyAuditor
       ? "只读审计 · 零原件视图"
       : studies.every((s) => s.is_study_wide_scope)
@@ -187,7 +187,7 @@ function PortalPageInner() {
 
         <div className="flex items-center gap-2.5 text-[12px]">
           <span className="hidden text-[var(--ink-secondary)] md:inline">
-            租户：<strong className="font-semibold text-[var(--ink-primary)]">{user.org_name}</strong>
+            租户：<strong className="font-semibold text-[var(--ink-primary)]">{user.tenant_name}</strong>
           </span>
           <Link
             href="/workspace"
@@ -297,7 +297,7 @@ function PortalPageInner() {
 
           {/* Role-Gated Governance Shortcuts + Return to Workspace */}
           <div className="mt-auto hidden flex-col gap-1 border-t border-[var(--border-subtle)] pt-3 lg:flex">
-            {(showStudiesLink || showOrgLink || showAuditLink) && (
+            {(showStudiesLink || showTenantLink || showAuditLink) && (
               <div className="mb-1 px-2 text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
                 快捷治理入口
               </div>
@@ -311,13 +311,13 @@ function PortalPageInner() {
                 <span>项目与标准配置</span>
               </Link>
             )}
-            {showOrgLink && (
+            {showTenantLink && (
               <Link
-                href="/org"
+                href="/tenant"
                 className="flex items-center gap-2 rounded-[var(--radius-md)] px-2.5 py-2 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-toolbar)] hover:text-[var(--ink-primary)]"
               >
-                <OrgIcon width={16} height={16} />
-                <span>机构与账号管理</span>
+                <TenantIcon width={16} height={16} />
+                <span>租户与账号管理</span>
               </Link>
             )}
             {showAuditLink && (
@@ -354,7 +354,7 @@ function PortalPageInner() {
                     : "请选择临床试验项目，直接进入该项目的筛选期入选评估报告中心预览并导出 PDF / Markdown / JSON。"}
                 </p>
               </div>
-              {user.is_org_admin && (
+              {user.is_tenant_admin && (
                 <Link href="/studies?create=1">
                   <Button variant="primary" size="sm">
                     + 新建试验项目
@@ -435,7 +435,7 @@ function PortalPageInner() {
                 </div>
                 <p className="mt-1.5 text-[12.5px] text-[var(--ink-muted)]">
                   {studies.length === 0
-                    ? "请联系机构管理员在「项目与标准配置」中为您开通试验项目与中心授权。"
+                    ? "请联系租户管理员在「项目与标准配置」中为您开通试验项目与中心授权。"
                     : "请尝试清空搜索关键词或切换筛选条件。"}
                 </p>
                 {studies.length > 0 && (

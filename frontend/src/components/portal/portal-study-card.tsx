@@ -40,7 +40,7 @@ export function PortalStudyCard({ study, user, mode, onOpen }: PortalStudyCardPr
     Boolean(study.sites[0]?.principal_investigator?.trim());
 
   const isAuditor =
-    !user.is_org_admin &&
+    !user.is_tenant_admin &&
     (study.user_roles?.length ?? 0) > 0 &&
     (study.user_roles ?? []).every((r) => r === "auditor");
 
@@ -124,12 +124,12 @@ export function PortalStudyCard({ study, user, mode, onOpen }: PortalStudyCardPr
             </dd>
           </div>
           <div className="min-w-0">
-            <dt className="text-[11px] text-[var(--ink-muted)]">租户（机构）</dt>
+            <dt className="text-[11px] text-[var(--ink-muted)]">租户</dt>
             <dd
-              title={study.org_name || user.org_name}
+              title={study.tenant_name || user.tenant_name}
               className="mt-0.5 truncate text-[12.5px] font-semibold text-[var(--ink-primary)]"
             >
-              {study.org_name || user.org_name}
+              {study.tenant_name || user.tenant_name}
             </dd>
           </div>
           <div className="min-w-0">

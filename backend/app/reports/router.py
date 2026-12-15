@@ -48,7 +48,7 @@ async def _load_authorized_report(
     case = await db.get(ScreeningCase, case_id)
     if (
         case is None
-        or case.org_id != auth.org.id
+        or case.tenant_id != auth.tenant.id
         or case.workflow_status == CaseWorkflowStatus.DELETING.value
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
@@ -138,7 +138,7 @@ async def list_study_report_archives(
         select(ScreeningCase)
         .where(
             ScreeningCase.study_id == study.id,
-            ScreeningCase.org_id == auth.org.id,
+            ScreeningCase.tenant_id == auth.tenant.id,
             ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
         )
         .order_by(ScreeningCase.updated_at.desc())
@@ -267,7 +267,7 @@ async def export_case_report(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=case.study_id,
         site_id=case.site_id,
         actor_user_id=auth.user.id,

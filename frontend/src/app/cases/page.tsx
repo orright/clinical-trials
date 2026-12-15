@@ -234,7 +234,7 @@ function CasesDashboardInner() {
       return;
     }
     if (!activeStudy) {
-      setUploadError("当前机构尚未创建试验项目，请先前往「项目管理」新建试验与研究中心");
+      setUploadError("当前租户尚未创建试验项目，请先前往「项目管理」新建试验与研究中心");
       return;
     }
     const siteId = selectedSiteId || activeStudy.sites[0]?.id;

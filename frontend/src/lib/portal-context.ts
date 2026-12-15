@@ -16,31 +16,31 @@ export interface ResolvedRecentStudy {
 }
 
 export function canManageStudies(user: ApiUserProfile): boolean {
-  if (user.is_org_admin) return true;
+  if (user.is_tenant_admin) return true;
   return user.memberships.some(
     (m) => (m.role === "admin" || m.role === "pm") && m.site_id === null,
   );
 }
 
-export function canManageOrg(user: ApiUserProfile): boolean {
-  return user.is_org_admin;
+export function canManageTenant(user: ApiUserProfile): boolean {
+  return user.is_tenant_admin;
 }
 
 export function canViewAudit(user: ApiUserProfile): boolean {
-  if (user.is_org_admin) return true;
+  if (user.is_tenant_admin) return true;
   return user.memberships.some(
     (m) => m.role === "admin" || m.role === "pm" || m.role === "auditor",
   );
 }
 
 export function isReadOnlyAuditor(user: ApiUserProfile): boolean {
-  if (user.is_org_admin) return false;
+  if (user.is_tenant_admin) return false;
   return user.memberships.length > 0 && user.memberships.every((m) => m.role === "auditor");
 }
 
 export function describeUserScope(user: ApiUserProfile, studies: ApiStudy[]): string {
-  if (user.is_org_admin) {
-    return "作用域：本机构全部试验项目与研究中心";
+  if (user.is_tenant_admin) {
+    return "作用域：当前租户全部试验项目与研究中心";
   }
   if (isReadOnlyAuditor(user)) {
     return `作用域：已授权 ${studies.length} 个项目只读审计（永禁查看未脱敏原件）`;

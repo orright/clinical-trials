@@ -10,7 +10,7 @@ from app.audit.models import AuditLog
 async def record_audit_event(
     db: AsyncSession,
     *,
-    org_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     actor_name: str,
     actor_role: str,
     action_code: str,
@@ -26,7 +26,7 @@ async def record_audit_event(
     event_code = f"AUD-{secrets.token_hex(8).upper()}"
     entry = AuditLog(
         event_code=event_code,
-        org_id=org_id,
+        tenant_id=tenant_id,
         study_id=study_id,
         site_id=site_id,
         actor_user_id=actor_user_id,

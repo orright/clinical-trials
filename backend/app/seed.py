@@ -1,7 +1,7 @@
 """Idempotent development seeder for local PostgreSQL verification.
 
 Strictly prohibited in production (`APP_ENV == 'production'`).
-Uses synthetic institutional accounts, synthetic studies/sites, and synthetic zero-PHI cases.
+Uses synthetic SaaS tenant accounts, synthetic studies/sites, and synthetic zero-PHI cases.
 """
 
 import asyncio
@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import record_audit_event
-from app.auth.models import Organization, User
+from app.auth.models import Tenant, User
 from app.auth.security import hash_password
 from app.cases.models import CaseWorkflowStatus, ScreeningCase
 from app.core.config import get_settings
@@ -30,6 +30,9 @@ from app.projects.models import (
 )
 from app.schemas.criteria import CriterionType, parse_assessment_table_json
 from app.workflow_engine.models import AssessmentRun, AssessmentRunStatus, OverallConclusion
+
+DEFAULT_TENANT_CODE = "TENANT-SH-CRO"
+DEFAULT_TENANT_NAME = "星海临床研发服务（上海）有限公司"
 
 DEFAULT_PROTOCOL_JSON: dict[str, object] = {
     "入选标准评估": [
@@ -102,18 +105,18 @@ SECONDARY_PROTOCOL_JSON: dict[str, object] = {
 async def _ensure_study(
     db: AsyncSession,
     *,
-    org_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     code: str,
     name: str,
     sponsor_name: str,
     principal_investigator: str,
 ) -> Study:
     study = (
-        await db.execute(select(Study).where(Study.org_id == org_id, Study.code == code))
+        await db.execute(select(Study).where(Study.tenant_id == tenant_id, Study.code == code))
     ).scalar_one_or_none()
     if study is None:
         study = Study(
-            org_id=org_id,
+            tenant_id=tenant_id,
             code=code,
             name=name,
             sponsor_name=sponsor_name,
@@ -133,7 +136,7 @@ async def _ensure_study(
 async def _ensure_sites(
     db: AsyncSession,
     *,
-    org_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     study: Study,
     spec: list[tuple[str, str, str, str]],
 ) -> dict[str, Site]:
@@ -144,7 +147,7 @@ async def _ensure_sites(
         ).scalar_one_or_none()
         if site is None:
             site = Site(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=study.id,
                 code=code,
                 name=name,
@@ -162,7 +165,7 @@ async def _ensure_sites(
 async def _ensure_memberships(
     db: AsyncSession,
     *,
-    org_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     study_id: uuid.UUID,
     user_map: dict[str, User],
     spec: list[tuple[str, uuid.UUID | None, str, bool]],
@@ -181,7 +184,7 @@ async def _ensure_memberships(
         if exists is None:
             db.add(
                 StudyMembership(
-                    org_id=org_id,
+                    tenant_id=tenant_id,
                     user_id=user.id,
                     study_id=study_id,
                     site_id=site_id,
@@ -194,7 +197,7 @@ async def _ensure_memberships(
 async def _ensure_criteria_version(
     db: AsyncSession,
     *,
-    org_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     study: Study,
     version_label: str,
     protocol_json: dict[str, object],
@@ -214,7 +217,7 @@ async def _ensure_criteria_version(
 
     bundle = parse_assessment_table_json(protocol_json)
     version = CriteriaVersion(
-        org_id=org_id,
+        tenant_id=tenant_id,
         study_id=study.id,
         version_label=version_label,
         status=status,
@@ -244,11 +247,11 @@ async def _ensure_criteria_version(
         )
         await record_audit_event(
             db,
-            org_id=org_id,
+            tenant_id=tenant_id,
             study_id=study.id,
             actor_user_id=admin_user.id,
             actor_name=admin_user.full_name,
-            actor_role="项目管理员",
+            actor_role="租户管理员",
             action_code="CRITERIA_VERSION_PUBLISHED",
             action_label="发布并锁定入排标准",
             target_label=f"{study.code} · {version_label}",
@@ -260,7 +263,7 @@ async def _ensure_criteria_version(
 async def _ensure_synthetic_case(
     db: AsyncSession,
     *,
-    org_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     study: Study,
     site: Site,
     screening_id: str,
@@ -286,7 +289,7 @@ async def _ensure_synthetic_case(
     ).scalar_one_or_none()
     if case is None:
         case = ScreeningCase(
-            org_id=org_id,
+            tenant_id=tenant_id,
             study_id=study.id,
             site_id=site.id,
             screening_id=screening_id,
@@ -312,7 +315,7 @@ async def _ensure_synthetic_case(
         if existing_run is None:
             completed_ts = datetime.now(UTC) - timedelta(days=completed_days_ago)
             run = AssessmentRun(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=study.id,
                 site_id=site.id,
                 case_id=case.id,
@@ -347,13 +350,18 @@ async def seed_dev_data() -> None:
     today = date.today()
 
     async with AsyncSessionLocal() as db:
-        org = (
-            await db.execute(select(Organization).where(Organization.code == "ORG-PED-CN"))
+        tenant = (
+            await db.execute(
+                select(Tenant).where(Tenant.code.in_([DEFAULT_TENANT_CODE, "ORG-PED-CN"]))
+            )
         ).scalar_one_or_none()
-        if org is None:
-            org = Organization(code="ORG-PED-CN", name="华东儿科临床研究联盟")
-            db.add(org)
+        if tenant is None:
+            tenant = Tenant(code=DEFAULT_TENANT_CODE, name=DEFAULT_TENANT_NAME)
+            db.add(tenant)
             await db.flush()
+        elif tenant.code == "ORG-PED-CN":
+            tenant.code = DEFAULT_TENANT_CODE
+            tenant.name = DEFAULT_TENANT_NAME
 
         users_spec = [
             ("admin@huadong-ped.org", "沈默", True),
@@ -367,11 +375,11 @@ async def seed_dev_data() -> None:
             user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
             if user is None:
                 user = User(
-                    org_id=org.id,
+                    tenant_id=tenant.id,
                     email=email,
                     full_name=full_name,
                     password_hash=pw_hash,
-                    is_org_admin=is_admin,
+                    is_tenant_admin=is_admin,
                 )
                 db.add(user)
                 await db.flush()
@@ -383,7 +391,7 @@ async def seed_dev_data() -> None:
         # Study 1: Pediatric Hyperuricemia Phase III
         study1 = await _ensure_study(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             code="CT-2026-PED-04",
             name="儿科恶性肿瘤预防与治疗急性高尿酸血症 III 期多中心研究",
             sponsor_name="华东儿科生物制药有限公司",
@@ -391,7 +399,7 @@ async def seed_dev_data() -> None:
         )
         s1_sites = await _ensure_sites(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study=study1,
             spec=[
                 ("Site 01", "京津儿童血液中心", "周敏 (CRC)", "王志远 主任医师"),
@@ -401,7 +409,7 @@ async def seed_dev_data() -> None:
         )
         await _ensure_memberships(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study_id=study1.id,
             user_map=user_map,
             spec=[
@@ -414,7 +422,7 @@ async def seed_dev_data() -> None:
         )
         v21 = await _ensure_criteria_version(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study=study1,
             version_label="V2.1",
             protocol_json=DEFAULT_PROTOCOL_JSON,
@@ -449,7 +457,7 @@ async def seed_dev_data() -> None:
         for site_code, sid, days_ago, sex, age_lbl, wf, has_run, run_ago in s1_cases:
             await _ensure_synthetic_case(
                 db,
-                org_id=org.id,
+                tenant_id=tenant.id,
                 study=study1,
                 site=s1_sites[site_code],
                 screening_id=sid,
@@ -466,7 +474,7 @@ async def seed_dev_data() -> None:
         # Study 2: Pediatric ALL Consolidation Screening
         study2 = await _ensure_study(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             code="CT-2026-HEM-09",
             name="儿童急性淋巴细胞白血病巩固期入组筛选研究",
             sponsor_name="康润医药研发中心",
@@ -474,17 +482,16 @@ async def seed_dev_data() -> None:
         )
         s2_sites = await _ensure_sites(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study=study2,
             spec=[
                 ("Site 01", "京津儿童血液中心", "刘晓 (CRC)", "孙国栋 主任医师"),
-                # Site 02 leaves site PI empty to demonstrate Lead PI fallback on Portal
                 ("Site 02", "华东儿童医学中心", "陈宁 (CRC)", ""),
             ],
         )
         await _ensure_memberships(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study_id=study2.id,
             user_map=user_map,
             spec=[
@@ -496,7 +503,7 @@ async def seed_dev_data() -> None:
         )
         v10 = await _ensure_criteria_version(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study=study2,
             version_label="V1.0",
             protocol_json=SECONDARY_PROTOCOL_JSON,
@@ -505,7 +512,7 @@ async def seed_dev_data() -> None:
         )
         await _ensure_synthetic_case(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study=study2,
             site=s2_sites["Site 01"],
             screening_id="H01-DEMO01",
@@ -520,7 +527,7 @@ async def seed_dev_data() -> None:
         )
         await _ensure_synthetic_case(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study=study2,
             site=s2_sites["Site 02"],
             screening_id="H02-DEMO01",
@@ -534,7 +541,7 @@ async def seed_dev_data() -> None:
         # Study 3: High-Risk Neuroblastoma Phase II (Admin & PM only)
         study3 = await _ensure_study(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             code="CT-2026-NEU-12",
             name="高危神经母细胞瘤免疫维持治疗 II 期临床研究",
             sponsor_name="星辰生物医药有限公司",
@@ -542,13 +549,13 @@ async def seed_dev_data() -> None:
         )
         s3_sites = await _ensure_sites(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study=study3,
             spec=[("Site 01", "华东儿童医学中心", "郑岚 (CRC)", "高明哲 教授")],
         )
         await _ensure_memberships(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study_id=study3.id,
             user_map=user_map,
             spec=[
@@ -558,7 +565,7 @@ async def seed_dev_data() -> None:
         )
         await _ensure_criteria_version(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study=study3,
             version_label="V1.0-draft",
             protocol_json=SECONDARY_PROTOCOL_JSON,
@@ -567,7 +574,7 @@ async def seed_dev_data() -> None:
         )
         await _ensure_synthetic_case(
             db,
-            org_id=org.id,
+            tenant_id=tenant.id,
             study=study3,
             site=s3_sites["Site 01"],
             screening_id="N01-DEMO01",
@@ -579,7 +586,10 @@ async def seed_dev_data() -> None:
         )
 
         await db.commit()
-        print("SEED_OK: ORG-PED-CN / 3 studies (CT-2026-PED-04, CT-2026-HEM-09, CT-2026-NEU-12)")
+        print(
+            f"SEED_OK: {DEFAULT_TENANT_CODE} / 3 studies "
+            "(CT-2026-PED-04, CT-2026-HEM-09, CT-2026-NEU-12)"
+        )
 
 
 if __name__ == "__main__":
