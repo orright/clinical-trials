@@ -9,7 +9,6 @@ import {
 } from "@/components/review-workbench/case-tree-sidebar";
 import {
   CriteriaPanel,
-  QueriesPanel,
   SubjectInfoPanel,
 } from "@/components/review-workbench/criteria-and-queries";
 import { LiveDocumentPane } from "@/components/review-workbench/live-document-pane";
@@ -30,20 +29,16 @@ import {
 } from "@/lib/api-cases";
 import { ApiError } from "@/lib/api-client";
 import {
-  createCaseQueryApi,
   fetchAssessmentRunDetailApi,
   fetchAssessmentRunsApi,
   fetchCaseByScreeningIdApi,
-  fetchCaseQueriesApi,
   fetchDocumentPagesApi,
   overrideCriterionApi,
   restoreFilteredPageApi,
-  revokeCaseQueryApi,
   startAssessmentRunApi,
   transitionCaseWorkflowApi,
   type ApiAssessmentRunDetail,
   type ApiAssessmentRunSummary,
-  type ApiCaseQuery,
   type ApiCriterionAssessment,
   type ApiDocumentPage,
 } from "@/lib/api-runs";
@@ -66,7 +61,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
 
   const [runs, setRuns] = useState<ApiAssessmentRunSummary[]>([]);
   const [activeRun, setActiveRun] = useState<ApiAssessmentRunDetail | null>(null);
-  const [queries, setQueries] = useState<ApiCaseQuery[]>([]);
   const [runningAi, setRunningAi] = useState(false);
   const [liveRunJob, setLiveRunJob] = useState<LiveRunProgress | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -82,13 +76,9 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
     return updated;
   }, [caseDetail.screening_id]);
 
-  const loadRunsAndQueries = useCallback(async (cid: string, preferredRunId?: string | null) => {
-    const [runList, queryList] = await Promise.all([
-      fetchAssessmentRunsApi(cid),
-      fetchCaseQueriesApi(cid),
-    ]);
+  const loadRuns = useCallback(async (cid: string, preferredRunId?: string | null) => {
+    const runList = await fetchAssessmentRunsApi(cid);
     setRuns(runList);
-    setQueries(queryList);
     const inFlight = runList.find((r) => r.status === "queued" || r.status === "running");
     if (inFlight) {
       setRunningAi(true);
@@ -113,8 +103,8 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
   }, []);
 
   useEffect(() => {
-    void loadRunsAndQueries(caseDetail.id);
-  }, [caseDetail.id, loadRunsAndQueries]);
+    void loadRuns(caseDetail.id);
+  }, [caseDetail.id, loadRuns]);
 
   const loadPages = useCallback(
     async (docId: string, rawFlag: boolean) => {
@@ -166,7 +156,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
       setRunningAi(false);
       setActiveRun(detail);
       await refreshCaseDetail();
-      await loadRunsAndQueries(caseDetail.id, detail.id);
+      await loadRuns(caseDetail.id, detail.id);
       setSelectedNode({ kind: "criteria", section: "all" });
       if (detail.status === "completed") {
         setBannerMsg(
@@ -176,7 +166,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
         setErrorMsg(`Run v${detail.run_number} 审核失败：${detail.error_message || "云端推理异常"}`);
       }
     },
-    [caseDetail.id, loadRunsAndQueries, refreshCaseDetail],
+    [caseDetail.id, loadRuns, refreshCaseDetail],
   );
 
   useCaseLiveSync({
@@ -260,7 +250,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
       if (created.status === "completed") {
         setActiveRun(created);
         await refreshCaseDetail();
-        await loadRunsAndQueries(caseDetail.id, created.id);
+        await loadRuns(caseDetail.id, created.id);
         setSelectedNode({ kind: "criteria", section: "all" });
         setRunningAi(false);
         return;
@@ -289,7 +279,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
     setErrorMsg(null);
     try {
       await overrideCriterionApi(caseDetail.id, activeRun.id, row.criterion_code, verdict, note.trim());
-      await loadRunsAndQueries(caseDetail.id, activeRun.id);
+      await loadRuns(caseDetail.id, activeRun.id);
       setBannerMsg(`已保存 ${row.criterion_code} 人工复核结论并写入审计日志`);
       return true;
     } catch (err) {
@@ -446,7 +436,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
               <span className="text-[var(--ink-muted)]">审核轮次：</span>
               <select
                 value={activeRun?.id ?? ""}
-                onChange={(e) => void loadRunsAndQueries(caseDetail.id, e.target.value)}
+                onChange={(e) => void loadRuns(caseDetail.id, e.target.value)}
                 className="font-mono-num cursor-pointer bg-transparent font-semibold text-[var(--brand)] outline-none"
               >
                 {runs.map((r) => (
@@ -628,25 +618,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
                       setSelectedNode({ kind: "document", docId });
                     }}
                     onSaveOverride={handleSaveOverride}
-                  />
-                )}
-
-                {selectedNode.kind === "queries" && (
-                  <QueriesPanel
-                    caseDetail={caseDetail}
-                    queries={queries}
-                    onAddQuery={async (text) => {
-                      try {
-                        await createCaseQueryApi(caseDetail.id, text);
-                        await loadRunsAndQueries(caseDetail.id, activeRun?.id);
-                      } catch (err) {
-                        setErrorMsg(err instanceof ApiError ? err.message : "创建质疑失败");
-                      }
-                    }}
-                    onRevokeQuery={async (queryId) => {
-                      await revokeCaseQueryApi(caseDetail.id, queryId);
-                      await loadRunsAndQueries(caseDetail.id, activeRun?.id);
-                    }}
                   />
                 )}
               </div>

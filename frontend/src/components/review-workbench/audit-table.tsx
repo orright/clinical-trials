@@ -7,21 +7,14 @@ import {
   ImpactBadge,
   type EligibilityImpact,
 } from "@/components/ui/status-badge";
-import type { DiscrepancyQuery } from "@/lib/clinical-store";
 import type { CriterionRow, DocTabKey } from "@/lib/mock-clinical-data";
 
 interface AuditTableProps {
   rows: CriterionRow[];
   activeCode: string;
-  queries: DiscrepancyQuery[];
   onSelectRow: (code: string, doc: DocTabKey, page: string) => void;
   onSaveOverride: (code: string, impact: EligibilityImpact, note: string) => void;
-  onCreateQuery: (text: string) => void;
-  onRemoveQuery: (queryId: string) => void;
 }
-
-const DEFAULT_DISCREPANCY_TEXT =
-  "病程 P14 误写“2岁女童”（其余 6 份化验单及 ICF 为男）；外送 G-6-PD 报告年龄记“3岁”，请研究者核实更正。";
 
 const INCLUSION_OPTIONS: Array<{ value: EligibilityImpact; label: string }> = [
   { value: "eligible_pass", label: "确认：符合入选" },
@@ -41,14 +34,10 @@ const EXCLUSION_OPTIONS: Array<{ value: EligibilityImpact; label: string }> = [
 export function AuditTable({
   rows,
   activeCode,
-  queries,
   onSelectRow,
   onSaveOverride,
-  onCreateQuery,
-  onRemoveQuery,
 }: AuditTableProps) {
   const [sortMode, setSortMode] = useState<"risk" | "protocol">("risk");
-  const [queryDrawerOpen, setQueryDrawerOpen] = useState(false);
 
   const activeRow = rows.find((r) => r.code === activeCode) ?? rows[0];
 
@@ -90,15 +79,6 @@ export function AuditTable({
     setValidationError(null);
     onSaveOverride(activeRow.code, selectedVerdict, trimmed);
     setSavedNotice(`已保存 ${activeRow.code} 复核结论，队列、报告与审计日志已同步`);
-  };
-
-  const handleToggleQuery = () => {
-    if (queries.length === 0) {
-      onCreateQuery(DEFAULT_DISCREPANCY_TEXT);
-      setQueryDrawerOpen(true);
-    } else {
-      setQueryDrawerOpen((prev) => !prev);
-    }
   };
 
   const pendingCount = rows.filter((r) => r.impact === "uncertain").length;
@@ -157,53 +137,6 @@ export function AuditTable({
             方案编号
           </button>
         </div>
-      </div>
-
-      {/* Source Discrepancy Alert + Expandable Query Management Bar */}
-      <div className="mx-[18px] mt-2.5 rounded-[var(--radius-md)] border border-[var(--alert-border)] bg-[var(--alert-bg)] px-3 py-2 text-[12px] text-[var(--alert-ink)]">
-        <div className="flex items-center justify-between gap-2.5">
-          <span>
-            <strong>源文档矛盾：</strong>
-            病程 P14 误写“2岁女童”（其余 6 份报告与 ICF 为男）；外送 G-6-PD 记“3岁”。
-          </span>
-          <button
-            type="button"
-            onClick={handleToggleQuery}
-            className="shrink-0 cursor-pointer font-bold hover:underline"
-          >
-            {queries.length > 0
-              ? `Query 清单 (${queries.length}) ${queryDrawerOpen ? "▴" : "▾"}`
-              : "生成 Query"}
-          </button>
-        </div>
-
-        {queryDrawerOpen && queries.length > 0 && (
-          <div className="mt-2 space-y-1.5 border-t border-[var(--alert-border)] pt-2">
-            {queries.map((q) => (
-              <div
-                key={q.id}
-                className="flex items-center justify-between gap-2 rounded bg-white/80 px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)]"
-              >
-                <div>
-                  <span className="font-mono-num mr-1.5 font-bold text-[var(--alert-ink)]">
-                    {q.id}
-                  </span>
-                  <span>{q.text}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onRemoveQuery(q.id)}
-                  className="shrink-0 cursor-pointer text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--fail-ink)]"
-                >
-                  撤销
-                </button>
-              </div>
-            ))}
-            <div className="text-[12px] text-[var(--ink-secondary)]">
-              以上质疑已同步写入审计流水与评估报告，可点击顶栏「退回补材」一并发送给中心协调员。
-            </div>
-          </div>
-        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-[18px] pt-2 pb-4">

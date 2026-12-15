@@ -9,8 +9,7 @@ import type { ApiAssessmentRunDetail } from "@/lib/api-runs";
 export type WorkbenchNavNode =
   | { kind: "subject_info" }
   | { kind: "criteria"; section: "all" | "inclusion" | "exclusion" }
-  | { kind: "document"; docId: string }
-  | { kind: "queries" };
+  | { kind: "document"; docId: string };
 
 interface CaseTreeSidebarProps {
   caseDetail: ApiCaseDetail;
@@ -236,17 +235,6 @@ export function CaseTreeSidebar({
             })}
           </div>
         )}
-      </div>
-
-      {/* Folder 3: Source Discrepancies & Notes */}
-      <div className="mt-1 border-t border-[var(--border-subtle)] pt-1">
-        <button
-          type="button"
-          onClick={() => selectAndClose({ kind: "queries" })}
-          className={rowCls(isSelected({ kind: "queries" }))}
-        >
-          <span className="truncate">源文档口径核对</span>
-        </button>
       </div>
       </aside>
     </>

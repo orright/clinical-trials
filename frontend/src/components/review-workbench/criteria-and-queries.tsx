@@ -7,7 +7,6 @@ import { ImpactBadge, type EligibilityImpact } from "@/components/ui/status-badg
 import type { ApiCaseDetail } from "@/lib/api-cases";
 import type {
   ApiAssessmentRunDetail,
-  ApiCaseQuery,
   ApiCriterionAssessment,
 } from "@/lib/api-runs";
 
@@ -204,80 +203,6 @@ export function CriteriaPanel({
   );
 }
 
-interface QueriesPanelProps {
-  caseDetail: ApiCaseDetail;
-  queries: ApiCaseQuery[];
-  onAddQuery: (text: string) => Promise<void>;
-  onRevokeQuery: (queryId: string) => Promise<void>;
-}
-
-export function QueriesPanel({
-  caseDetail,
-  queries,
-  onAddQuery,
-  onRevokeQuery,
-}: QueriesPanelProps) {
-  const [newQueryText, setNewQueryText] = useState("");
-
-  const submit = async () => {
-    if (newQueryText.trim().length < 2) return;
-    await onAddQuery(newQueryText.trim());
-    setNewQueryText("");
-  };
-
-  return (
-    <div className="max-w-[780px] text-[12.5px]">
-      <h2 className="text-[16px] font-bold text-[var(--ink-primary)]">源文档质疑与矛盾清单</h2>
-      {caseDetail.identity_discrepancies.length > 0 && (
-        <div className="mt-3 rounded-[var(--radius-md)] border border-[var(--alert-border)] bg-[var(--alert-bg)] px-3.5 py-2.5 text-[var(--alert-ink)]">
-          <div className="font-bold">系统自动检出的源文档口径提示</div>
-          {caseDetail.identity_discrepancies.map((d, i) => (
-            <div key={i} className="mt-1">
-              · {d.message}
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-        <input
-          type="text"
-          value={newQueryText}
-          onChange={(e) => setNewQueryText(e.target.value)}
-          placeholder="输入源文档笔误、缺失参考范围或待研究者澄清的问题…"
-          className="h-9 min-w-0 flex-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] px-3"
-        />
-        <Button variant="primary" size="sm" onClick={() => void submit()}>
-          发起质疑
-        </Button>
-      </div>
-      <div className="mt-3 space-y-2">
-        {queries.length === 0 ? (
-          <div className="py-8 text-center text-[var(--ink-muted)]">暂无未关闭质疑</div>
-        ) : (
-          queries.map((q) => (
-            <div
-              key={q.id}
-              className="flex items-center justify-between rounded-[var(--radius-md)] bg-[var(--bg-toolbar)] px-3.5 py-2.5"
-            >
-              <span>
-                <strong className="font-mono-num text-[var(--brand)]">{q.query_code}</strong>{" "}
-                {q.text}
-              </span>
-              <button
-                type="button"
-                onClick={() => void onRevokeQuery(q.id)}
-                className="cursor-pointer text-[var(--fail-ink)] hover:underline"
-              >
-                撤销
-              </button>
-            </div>
-          ))
-        )}
-      </div>
-    </div>
-  );
-}
-
 interface SubjectInfoPanelProps {
   caseDetail: ApiCaseDetail;
   activeRun: ApiAssessmentRunDetail | null;
@@ -316,7 +241,7 @@ export function SubjectInfoPanel({
         onClick={() => setGuideOpen((p) => !p)}
         className="mt-1 cursor-pointer text-[12px] text-[var(--ink-muted)] hover:text-[var(--brand)]"
       >
-        核查指南 ({caseDetail.identity_discrepancies.length}) {guideOpen ? "▴" : "▾"}
+        核查指南 {guideOpen ? "▴" : "▾"}
       </button>
       {guideOpen && (
         <div className="mt-2 rounded-[var(--radius-md)] bg-[var(--bg-toolbar)] px-3.5 py-2.5 text-[12px] text-[var(--ink-secondary)]">
