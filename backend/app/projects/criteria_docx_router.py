@@ -5,7 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import AuthContext, ensure_study_access, get_auth_context
+from app.auth.deps import AuthContext, ensure_study_access, get_auth_context, require_tenant_admin
 from app.core.database import get_db
 from app.projects.criteria_router import persist_imported_criteria_version
 from app.projects.docx_criteria_parser import (
@@ -15,7 +15,6 @@ from app.projects.docx_criteria_parser import (
     parse_enrollment_criteria_docx,
 )
 from app.projects.docx_xml_reader import MAX_DOCX_SIZE_BYTES
-from app.projects.models import StudyRole
 from app.projects.schemas import (
     CriteriaDocxParseOut,
     CriteriaVersionOut,
@@ -24,8 +23,6 @@ from app.projects.schemas import (
 )
 
 router = APIRouter(prefix="/studies", tags=["criteria"])
-
-_MANAGE_ROLES = {StudyRole.ADMIN, StudyRole.PM}
 
 
 async def _read_and_parse_docx(file: UploadFile) -> tuple[str, ParsedDocxCriteria]:
@@ -55,9 +52,8 @@ async def parse_criteria_docx(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CriteriaDocxParseOut:
-    await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可管理入排标准版本")
+    await ensure_study_access(db, auth, study_id)
     filename, parsed = await _read_and_parse_docx(file)
 
     criteria_preview = [
@@ -110,9 +106,8 @@ async def import_criteria_docx(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CriteriaVersionOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可管理入排标准版本")
+    study = await ensure_study_access(db, auth, study_id)
     filename, parsed = await _read_and_parse_docx(file)
 
     effective_label = (version_label or "").strip() or (parsed.detected_version_label or "").strip()

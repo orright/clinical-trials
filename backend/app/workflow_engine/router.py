@@ -102,7 +102,7 @@ async def _load_case(
 ) -> ScreeningCase:
     stmt = select(ScreeningCase).where(
         ScreeningCase.id == case_id,
-        ScreeningCase.org_id == auth.org.id,
+        ScreeningCase.tenant_id == auth.tenant.id,
     )
     if for_update:
         stmt = stmt.with_for_update()
@@ -229,7 +229,7 @@ async def start_assessment_run(
     next_num = int(max_num) + 1
 
     run = AssessmentRun(
-        org_id=case.org_id,
+        tenant_id=case.tenant_id,
         study_id=case.study_id,
         site_id=case.site_id,
         case_id=case.id,
@@ -252,7 +252,7 @@ async def start_assessment_run(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=case.study_id,
         site_id=case.site_id,
         actor_user_id=auth.user.id,
@@ -383,7 +383,7 @@ async def override_criterion_assessment(
     label_zh = IMPACT_LABELS_ZH[payload.human_verdict]
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=case.study_id,
         site_id=case.site_id,
         actor_user_id=auth.user.id,
@@ -440,7 +440,7 @@ async def transition_case_workflow(
     case.version += 1
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=case.study_id,
         site_id=case.site_id,
         actor_user_id=auth.user.id,

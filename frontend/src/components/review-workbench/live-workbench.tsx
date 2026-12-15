@@ -9,7 +9,6 @@ import {
 } from "@/components/review-workbench/case-tree-sidebar";
 import {
   CriteriaPanel,
-  QueriesPanel,
   SubjectInfoPanel,
 } from "@/components/review-workbench/criteria-and-queries";
 import { LiveDocumentPane } from "@/components/review-workbench/live-document-pane";
@@ -20,7 +19,9 @@ import {
 import { useCaseLiveSync } from "@/components/review-workbench/use-case-live-sync";
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
+import { ArrowLeftIcon } from "@/components/ui/icons";
 import type { EligibilityImpact } from "@/components/ui/status-badge";
+import { buildStudyHref } from "@/lib/portal-context";
 import {
   retryDocumentParseApi,
   uploadCaseDocumentApi,
@@ -28,20 +29,16 @@ import {
 } from "@/lib/api-cases";
 import { ApiError } from "@/lib/api-client";
 import {
-  createCaseQueryApi,
   fetchAssessmentRunDetailApi,
   fetchAssessmentRunsApi,
   fetchCaseByScreeningIdApi,
-  fetchCaseQueriesApi,
   fetchDocumentPagesApi,
   overrideCriterionApi,
   restoreFilteredPageApi,
-  revokeCaseQueryApi,
   startAssessmentRunApi,
   transitionCaseWorkflowApi,
   type ApiAssessmentRunDetail,
   type ApiAssessmentRunSummary,
-  type ApiCaseQuery,
   type ApiCriterionAssessment,
   type ApiDocumentPage,
 } from "@/lib/api-runs";
@@ -64,7 +61,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
 
   const [runs, setRuns] = useState<ApiAssessmentRunSummary[]>([]);
   const [activeRun, setActiveRun] = useState<ApiAssessmentRunDetail | null>(null);
-  const [queries, setQueries] = useState<ApiCaseQuery[]>([]);
   const [runningAi, setRunningAi] = useState(false);
   const [liveRunJob, setLiveRunJob] = useState<LiveRunProgress | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -80,13 +76,9 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
     return updated;
   }, [caseDetail.screening_id]);
 
-  const loadRunsAndQueries = useCallback(async (cid: string, preferredRunId?: string | null) => {
-    const [runList, queryList] = await Promise.all([
-      fetchAssessmentRunsApi(cid),
-      fetchCaseQueriesApi(cid),
-    ]);
+  const loadRuns = useCallback(async (cid: string, preferredRunId?: string | null) => {
+    const runList = await fetchAssessmentRunsApi(cid);
     setRuns(runList);
-    setQueries(queryList);
     const inFlight = runList.find((r) => r.status === "queued" || r.status === "running");
     if (inFlight) {
       setRunningAi(true);
@@ -111,8 +103,8 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
   }, []);
 
   useEffect(() => {
-    void loadRunsAndQueries(caseDetail.id);
-  }, [caseDetail.id, loadRunsAndQueries]);
+    void loadRuns(caseDetail.id);
+  }, [caseDetail.id, loadRuns]);
 
   const loadPages = useCallback(
     async (docId: string, rawFlag: boolean) => {
@@ -164,7 +156,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
       setRunningAi(false);
       setActiveRun(detail);
       await refreshCaseDetail();
-      await loadRunsAndQueries(caseDetail.id, detail.id);
+      await loadRuns(caseDetail.id, detail.id);
       setSelectedNode({ kind: "criteria", section: "all" });
       if (detail.status === "completed") {
         setBannerMsg(
@@ -174,7 +166,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
         setErrorMsg(`Run v${detail.run_number} 审核失败：${detail.error_message || "云端推理异常"}`);
       }
     },
-    [caseDetail.id, loadRunsAndQueries, refreshCaseDetail],
+    [caseDetail.id, loadRuns, refreshCaseDetail],
   );
 
   useCaseLiveSync({
@@ -258,7 +250,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
       if (created.status === "completed") {
         setActiveRun(created);
         await refreshCaseDetail();
-        await loadRunsAndQueries(caseDetail.id, created.id);
+        await loadRuns(caseDetail.id, created.id);
         setSelectedNode({ kind: "criteria", section: "all" });
         setRunningAi(false);
         return;
@@ -287,7 +279,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
     setErrorMsg(null);
     try {
       await overrideCriterionApi(caseDetail.id, activeRun.id, row.criterion_code, verdict, note.trim());
-      await loadRunsAndQueries(caseDetail.id, activeRun.id);
+      await loadRuns(caseDetail.id, activeRun.id);
       setBannerMsg(`已保存 ${row.criterion_code} 人工复核结论并写入审计日志`);
       return true;
     } catch (err) {
@@ -327,12 +319,22 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
   return (
     <AppShell
       fullHeight
+      railStudyId={caseDetail.study_id}
       topBar={
         <>
-          <span className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
-            <span className="hidden sm:inline">受试者入组审核工作台</span>
-            <span className="font-mono-num sm:hidden">{caseDetail.screening_id}</span>
-          </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <Link
+              href={buildStudyHref("/cases", caseDetail.study_id)}
+              className="inline-flex h-[30px] shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-toolbar)] px-2.5 text-[12px] font-semibold text-[var(--ink-primary)] transition-colors hover:border-[var(--brand)] hover:bg-[var(--bg-selected)] hover:text-[var(--brand)]"
+            >
+              <ArrowLeftIcon width={13} height={13} />
+              <span className="hidden sm:inline">返回队列</span>
+            </Link>
+            <span className="hidden text-[var(--border-strong)] sm:inline">/</span>
+            <span className="font-mono-num truncate text-[14px] font-bold text-[var(--ink-primary)]">
+              {caseDetail.screening_id}
+            </span>
+          </div>
           <div className="flex flex-wrap items-center justify-end gap-1.5 sm:shrink-0 sm:flex-nowrap sm:gap-2">
             <input
               ref={fileInputRef}
@@ -346,7 +348,11 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
               {uploading ? "上传中…" : <><span className="hidden sm:inline">补充上传材料</span><span className="sm:hidden">补传</span></>}
             </Button>
             {activeRun && (
-              <Link href={`/reports?case=${encodeURIComponent(caseDetail.screening_id)}`}>
+              <Link
+                href={buildStudyHref("/reports", caseDetail.study_id, {
+                  case: caseDetail.screening_id,
+                })}
+              >
                 <Button variant="secondary" size="sm">
                   <span className="hidden md:inline">预览 / 导出报告</span>
                   <span className="md:hidden">报告</span>
@@ -427,7 +433,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
               <span className="text-[var(--ink-muted)]">审核轮次：</span>
               <select
                 value={activeRun?.id ?? ""}
-                onChange={(e) => void loadRunsAndQueries(caseDetail.id, e.target.value)}
+                onChange={(e) => void loadRuns(caseDetail.id, e.target.value)}
                 className="font-mono-num cursor-pointer bg-transparent font-semibold text-[var(--brand)] outline-none"
               >
                 {runs.map((r) => (
@@ -477,13 +483,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
               <option value="exclusion">仅看排除标准</option>
             </select>
           </div>
-          <button
-            type="button"
-            onClick={() => setSelectedNode({ kind: "queries" })}
-            className="cursor-pointer text-[12px] text-[var(--ink-secondary)] hover:text-[var(--brand)]"
-          >
-            质疑：<strong className="font-mono-num text-[var(--ink-primary)]">{queries.length}</strong>
-          </button>
         </div>
 
         {/* Mobile Quick View Tabs (< lg) */}
@@ -511,12 +510,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
                   if (targetDoc) handleSelectNode({ kind: "document", docId: targetDoc });
                   else setMobileTreeOpen(true);
                 },
-              },
-              {
-                key: "queries",
-                label: `质疑 (${queries.length})`,
-                active: selectedNode.kind === "queries",
-                onClick: () => handleSelectNode({ kind: "queries" }),
               },
             ] as const
           ).map((tab) => (
@@ -560,7 +553,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
           <CaseTreeSidebar
             caseDetail={caseDetail}
             activeRun={activeRun}
-            queryCount={queries.length}
             selectedNode={selectedNode}
             onSelectNode={handleSelectNode}
             onTriggerUpload={handleTriggerUpload}
@@ -623,25 +615,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
                       setSelectedNode({ kind: "document", docId });
                     }}
                     onSaveOverride={handleSaveOverride}
-                  />
-                )}
-
-                {selectedNode.kind === "queries" && (
-                  <QueriesPanel
-                    caseDetail={caseDetail}
-                    queries={queries}
-                    onAddQuery={async (text) => {
-                      try {
-                        await createCaseQueryApi(caseDetail.id, text);
-                        await loadRunsAndQueries(caseDetail.id, activeRun?.id);
-                      } catch (err) {
-                        setErrorMsg(err instanceof ApiError ? err.message : "创建质疑失败");
-                      }
-                    }}
-                    onRevokeQuery={async (queryId) => {
-                      await revokeCaseQueryApi(caseDetail.id, queryId);
-                      await loadRunsAndQueries(caseDetail.id, activeRun?.id);
-                    }}
                   />
                 )}
               </div>

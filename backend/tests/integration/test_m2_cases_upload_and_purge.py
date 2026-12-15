@@ -6,7 +6,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from app.audit.models import AuditLog
-from app.auth.models import Organization, User
+from app.auth.models import Tenant, User
 from app.auth.security import hash_password
 from app.cases.models import CaseDocument, DocumentPage, ScreeningCase
 from app.core.database import AsyncSessionLocal, engine
@@ -32,7 +32,7 @@ async def _setup_org_study_and_roles(password: str) -> dict[str, object]:
     auditor_email = f"m2-aud-{suffix}@synthetic-m2.local"
 
     async with AsyncSessionLocal() as db:
-        org = Organization(code=f"M2ORG-{suffix}", name=f"M2测试机构-{suffix}")
+        org = Tenant(code=f"M2ORG-{suffix}", name=f"M2测试租户-{suffix}")
         db.add(org)
         await db.flush()
         pw_hash = hash_password(password)
@@ -45,17 +45,17 @@ async def _setup_org_study_and_roles(password: str) -> dict[str, object]:
             ("aud", auditor_email, False),
         ]:
             u = User(
-                org_id=org.id,
+                tenant_id=org.id,
                 email=email,
                 full_name=f"测试{key}{suffix[:3]}",
                 password_hash=pw_hash,
-                is_org_admin=is_admin,
+                is_tenant_admin=is_admin,
             )
             db.add(u)
             await db.flush()
             users[key] = u
         await db.commit()
-        org_id = org.id
+        tenant_id = org.id
         user_ids = {k: str(v.id) for k, v in users.items()}
 
     transport = ASGITransport(app=app)
@@ -117,7 +117,7 @@ async def _setup_org_study_and_roles(password: str) -> dict[str, object]:
             ).json()["access_token"]
 
     return {
-        "org_id": org_id,
+        "tenant_id": tenant_id,
         "study_id": study_id,
         "site1_id": site1_id,
         "site2_id": site2_id,
@@ -128,7 +128,7 @@ async def _setup_org_study_and_roles(password: str) -> dict[str, object]:
 async def test_m2_quarantine_upload_pii_guard_cancel_and_two_phase_purge() -> None:
     pw = "SyntheticM2!2026"
     ctx = await _setup_org_study_and_roles(pw)
-    org_id = ctx["org_id"]
+    tenant_id = ctx["tenant_id"]
     study_id = str(ctx["study_id"])
     site2_id = str(ctx["site2_id"])
     tokens: dict[str, str] = ctx["tokens"]  # type: ignore[assignment]
@@ -189,7 +189,7 @@ async def test_m2_quarantine_upload_pii_guard_cancel_and_two_phase_purge() -> No
         assert presign.status_code == 201, presign.text
         doc_id = presign.json()["document_id"]
         quarantine_key = presign.json()["quarantine_key"]
-        assert quarantine_key.startswith(f"quarantine/{org_id}/{case_id}/")
+        assert quarantine_key.startswith(f"quarantine/{tenant_id}/{case_id}/")
 
         storage = get_storage_service()
         await storage.put_bytes(quarantine_key, clinical_txt, content_type="text/plain")
@@ -208,8 +208,8 @@ async def test_m2_quarantine_upload_pii_guard_cancel_and_two_phase_purge() -> No
         )
 
         # Verify quarantine object was deleted & promoted to cases/
-        assert await storage.list_keys(f"quarantine/{org_id}/{case_id}/") == []
-        verified_keys = await storage.list_keys(f"cases/{org_id}/{case_id}/")
+        assert await storage.list_keys(f"quarantine/{tenant_id}/{case_id}/") == []
+        verified_keys = await storage.list_keys(f"cases/{tenant_id}/{case_id}/")
         assert len(verified_keys) == 1
 
         # 6. Duplicate SHA-256 upload in same case MUST return 409
@@ -307,7 +307,7 @@ async def test_m2_quarantine_upload_pii_guard_cancel_and_two_phase_purge() -> No
         assert crc_img.headers["content-type"] == "image/jpeg"
         assert crc_img.content[:3] == b"\xff\xd8\xff"
 
-        # 8. Verify AES-256-GCM PiiVaultEntry exists and decrypts cleanly with org_id:case_id AAD
+        # 8. Verify AES-256-GCM PiiVaultEntry exists and decrypts cleanly with tenant_id:case_id AAD
         async with AsyncSessionLocal() as db:
             vault = (
                 await db.execute(
@@ -317,7 +317,7 @@ async def test_m2_quarantine_upload_pii_guard_cancel_and_two_phase_purge() -> No
             decrypted = decrypt_pii_mapping(
                 vault.ciphertext_b64,
                 vault.nonce_b64,
-                org_id=org_id,  # type: ignore[arg-type]
+                tenant_id=tenant_id,  # type: ignore[arg-type]
                 case_id=uuid.UUID(case_id),
             )
             assert "陈虚拟" in decrypted.values()
@@ -375,8 +375,8 @@ async def test_m2_quarantine_upload_pii_guard_cancel_and_two_phase_purge() -> No
         assert purge_resp.json()["purged_storage_objects"] >= 1
 
         # Zero S3 leftovers in both quarantine and verified prefixes
-        assert await storage.list_keys(f"quarantine/{org_id}/{case_id}/") == []
-        assert await storage.list_keys(f"cases/{org_id}/{case_id}/") == []
+        assert await storage.list_keys(f"quarantine/{tenant_id}/{case_id}/") == []
+        assert await storage.list_keys(f"cases/{tenant_id}/{case_id}/") == []
 
         # Zero DB leftovers across ScreeningCase, CaseDocument, DocumentPage, PiiVaultEntry
         async with AsyncSessionLocal() as db:
@@ -395,7 +395,7 @@ async def test_m2_quarantine_upload_pii_guard_cancel_and_two_phase_purge() -> No
             receipt = (
                 await db.execute(
                     select(AuditLog).where(
-                        AuditLog.org_id == org_id,
+                        AuditLog.tenant_id == tenant_id,
                         AuditLog.action_code == "CASE_PURGED",
                     )
                 )

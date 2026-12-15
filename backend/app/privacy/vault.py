@@ -38,23 +38,23 @@ def _derive_aes256_key(master_secret: str) -> bytes:
     return hkdf.derive(raw)
 
 
-def _build_aad(org_id: uuid.UUID, case_id: uuid.UUID) -> bytes:
-    return f"org:{org_id}:case:{case_id}".encode("ascii")
+def _build_aad(tenant_id: uuid.UUID, case_id: uuid.UUID) -> bytes:
+    return f"tenant:{tenant_id}:case:{case_id}".encode("ascii")
 
 
 def encrypt_pii_mapping(
     mapping: dict[str, str],
     *,
-    org_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     case_id: uuid.UUID,
     master_secret: str | None = None,
 ) -> EncryptedVaultPayload:
-    """Encrypt placeholder -> original PII mapping with AES-256-GCM bound to org_id:case_id AAD."""
+    """Encrypt placeholder -> original PII mapping with AES-256-GCM (AAD: tenant_id:case_id)."""
     secret = master_secret if master_secret is not None else get_settings().pii_encryption_key
     key = _derive_aes256_key(secret)
     nonce = os.urandom(12)
     plaintext = json.dumps(mapping, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    ciphertext = AESGCM(key).encrypt(nonce, plaintext, _build_aad(org_id, case_id))
+    ciphertext = AESGCM(key).encrypt(nonce, plaintext, _build_aad(tenant_id, case_id))
     return EncryptedVaultPayload(
         ciphertext_b64=base64.b64encode(ciphertext).decode("ascii"),
         nonce_b64=base64.b64encode(nonce).decode("ascii"),
@@ -67,7 +67,7 @@ def decrypt_pii_mapping(
     ciphertext_b64: str,
     nonce_b64: str,
     *,
-    org_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     case_id: uuid.UUID,
     master_secret: str | None = None,
 ) -> dict[str, str]:
@@ -76,7 +76,7 @@ def decrypt_pii_mapping(
     key = _derive_aes256_key(secret)
     ciphertext = base64.b64decode(ciphertext_b64)
     nonce = base64.b64decode(nonce_b64)
-    plaintext = AESGCM(key).decrypt(nonce, ciphertext, _build_aad(org_id, case_id))
+    plaintext = AESGCM(key).decrypt(nonce, ciphertext, _build_aad(tenant_id, case_id))
     loaded = json.loads(plaintext.decode("utf-8"))
     if not isinstance(loaded, dict):
         raise ValueError("Decrypted PII vault payload is corrupted")

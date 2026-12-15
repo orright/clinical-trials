@@ -11,6 +11,7 @@ from app.auth.deps import (
     ensure_site_access,
     ensure_study_access,
     get_auth_context,
+    require_tenant_admin,
 )
 from app.cases.document_helpers import evict_preview_cache_prefix
 from app.cases.models import CaseWorkflowStatus, ScreeningCase
@@ -19,12 +20,10 @@ from app.core.redis_client import get_redis
 from app.ingestion.events import cancel_case_key, mark_case_cancelled, sse_log_key
 from app.ingestion.storage import get_storage_service
 from app.projects.models import (
-    CriteriaVersion,
-    CriteriaVersionStatus,
     Site,
     Study,
-    StudyRole,
 )
+from app.projects.portal_stats import build_studies_out
 from app.projects.schemas import (
     SiteCreate,
     SiteOut,
@@ -37,45 +36,10 @@ from app.projects.schemas import (
 
 router = APIRouter(prefix="/studies", tags=["studies"])
 
-_MANAGE_ROLES = {StudyRole.ADMIN, StudyRole.PM}
-
 
 async def _load_study_out(db: AsyncSession, auth: AuthContext, study: Study) -> StudyOut:
-    sites_q = select(Site).where(Site.study_id == study.id).order_by(Site.code)
-    authorized_sites = auth.authorized_site_ids(study.id)
-    if authorized_sites is not None:
-        sites_q = sites_q.where(Site.id.in_(authorized_sites))
-    sites = list((await db.execute(sites_q)).scalars().all())
-
-    latest_pub = (
-        await db.execute(
-            select(CriteriaVersion)
-            .where(
-                CriteriaVersion.study_id == study.id,
-                CriteriaVersion.status == CriteriaVersionStatus.PUBLISHED.value,
-            )
-            .order_by(CriteriaVersion.published_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-
-    return StudyOut(
-        id=study.id,
-        code=study.code,
-        name=study.name,
-        strict_pii_redaction=study.strict_pii_redaction,
-        sites=[
-            SiteOut(
-                id=s.id,
-                code=s.code,
-                name=s.name,
-                coordinator_name=s.coordinator_name,
-            )
-            for s in sites
-        ],
-        active_version_label=latest_pub.version_label if latest_pub else None,
-        active_version_published_at=latest_pub.published_at if latest_pub else None,
-    )
+    items = await build_studies_out(db, auth, [study])
+    return items[0]
 
 
 @router.get("", response_model=list[StudyOut])
@@ -83,15 +47,15 @@ async def list_studies(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[StudyOut]:
-    query = select(Study).where(Study.org_id == auth.org.id).order_by(Study.created_at.desc())
-    if not auth.user.is_org_admin:
+    query = select(Study).where(Study.tenant_id == auth.tenant.id).order_by(Study.created_at.desc())
+    if not auth.user.is_tenant_admin:
         allowed_study_ids = {m.study_id for m in auth.memberships}
         if not allowed_study_ids:
             return []
         query = query.where(Study.id.in_(allowed_study_ids))
 
     studies = list((await db.execute(query)).scalars().all())
-    return [await _load_study_out(db, auth, s) for s in studies]
+    return await build_studies_out(db, auth, studies)
 
 
 @router.post("", response_model=StudyOut, status_code=status.HTTP_201_CREATED)
@@ -100,16 +64,14 @@ async def create_study(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> StudyOut:
-    if not auth.user.is_org_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅机构管理员可创建试验项目",
-        )
+    require_tenant_admin(auth, "仅租户管理员可创建试验项目")
 
     study = Study(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         code=payload.code.strip(),
         name=payload.name.strip(),
+        sponsor_name=payload.sponsor_name.strip(),
+        principal_investigator=payload.principal_investigator.strip(),
         strict_pii_redaction=payload.strict_pii_redaction,
     )
     db.add(study)
@@ -119,12 +81,12 @@ async def create_study(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="试验项目编号在当前机构下已存在",
+            detail="试验项目编号在当前租户下已存在",
         ) from exc
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -155,13 +117,21 @@ async def update_study(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> StudyOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可修改试验项目配置")
+    study = await ensure_study_access(db, auth, study_id)
     changes: list[str] = []
     if payload.name is not None and payload.name.strip() != study.name:
         study.name = payload.name.strip()
         changes.append(f"名称={study.name}")
+    if payload.sponsor_name is not None and payload.sponsor_name.strip() != study.sponsor_name:
+        study.sponsor_name = payload.sponsor_name.strip()
+        changes.append(f"申办方={study.sponsor_name or '未指定'}")
+    if (
+        payload.principal_investigator is not None
+        and payload.principal_investigator.strip() != study.principal_investigator
+    ):
+        study.principal_investigator = payload.principal_investigator.strip()
+        changes.append(f"牵头PI={study.principal_investigator or '未指定'}")
     if (
         payload.strict_pii_redaction is not None
         and payload.strict_pii_redaction != study.strict_pii_redaction
@@ -172,7 +142,7 @@ async def update_study(
     if changes:
         await record_audit_event(
             db,
-            org_id=auth.org.id,
+            tenant_id=auth.tenant.id,
             study_id=study.id,
             actor_user_id=auth.user.id,
             actor_name=auth.user.full_name,
@@ -193,16 +163,12 @@ async def delete_study(
     db: AsyncSession = Depends(get_db),
 ) -> StudyDeleteReceiptOut:
     """Permanently delete a study and purge all associated cases, storage objects, and versions."""
-    if not auth.user.is_org_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅机构管理员可删除试验项目",
-        )
+    require_tenant_admin(auth, "仅租户管理员可删除试验项目")
 
     study = (
         await db.execute(
             select(Study)
-            .where(Study.id == study_id, Study.org_id == auth.org.id)
+            .where(Study.id == study_id, Study.tenant_id == auth.tenant.id)
             .with_for_update()
         )
     ).scalar_one_or_none()
@@ -230,9 +196,9 @@ async def delete_study(
         redis = get_redis()
         for cid in case_ids:
             await mark_case_cancelled(cid)
-            total_purged += await storage.delete_prefix(f"quarantine/{auth.org.id}/{cid}/")
-            total_purged += await storage.delete_prefix(f"cases/{auth.org.id}/{cid}/")
-            evict_preview_cache_prefix(f"cases/{auth.org.id}/{cid}/")
+            total_purged += await storage.delete_prefix(f"quarantine/{auth.tenant.id}/{cid}/")
+            total_purged += await storage.delete_prefix(f"cases/{auth.tenant.id}/{cid}/")
+            evict_preview_cache_prefix(f"cases/{auth.tenant.id}/{cid}/")
             await redis.delete(sse_log_key(cid), cancel_case_key(cid))
 
         # Delete cases first so cascaded assessment_runs do not hit criteria_versions RESTRICT FK
@@ -241,7 +207,7 @@ async def delete_study(
     await db.execute(delete(Study).where(Study.id == study.id))
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -270,15 +236,15 @@ async def create_site(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> SiteOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可新增研究中心")
+    study = await ensure_study_access(db, auth, study_id)
     site = Site(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         code=payload.code.strip(),
         name=payload.name.strip(),
         coordinator_name=payload.coordinator_name.strip(),
+        principal_investigator=payload.principal_investigator.strip(),
     )
     db.add(site)
     try:
@@ -292,7 +258,7 @@ async def create_site(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         site_id=site.id,
         actor_user_id=auth.user.id,
@@ -309,6 +275,7 @@ async def create_site(
         code=site.code,
         name=site.name,
         coordinator_name=site.coordinator_name,
+        principal_investigator=site.principal_investigator,
     )
 
 
@@ -320,9 +287,8 @@ async def update_site(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> SiteOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可修改研究中心信息")
+    study = await ensure_study_access(db, auth, study_id)
     site = await db.get(Site, site_id)
     if site is None or site.study_id != study.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="研究中心不存在")
@@ -337,11 +303,17 @@ async def update_site(
     ):
         site.coordinator_name = payload.coordinator_name.strip()
         changes.append(f"协调员={site.coordinator_name or '未指定'}")
+    if (
+        payload.principal_investigator is not None
+        and payload.principal_investigator.strip() != site.principal_investigator
+    ):
+        site.principal_investigator = payload.principal_investigator.strip()
+        changes.append(f"分中心PI={site.principal_investigator or '未指定'}")
 
     if changes:
         await record_audit_event(
             db,
-            org_id=auth.org.id,
+            tenant_id=auth.tenant.id,
             study_id=study.id,
             site_id=site.id,
             actor_user_id=auth.user.id,
@@ -360,6 +332,7 @@ async def update_site(
         code=site.code,
         name=site.name,
         coordinator_name=site.coordinator_name,
+        principal_investigator=site.principal_investigator,
     )
 
 

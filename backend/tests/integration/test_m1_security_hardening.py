@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from app.audit.models import AuditLog
 from app.audit.router import _safe_csv_cell
 from app.audit.service import record_audit_event
-from app.auth.models import Organization, User
+from app.auth.models import Tenant, User
 from app.auth.security import hash_password
 from app.core.database import AsyncSessionLocal, engine
 from app.main import app
@@ -21,35 +21,35 @@ async def dispose_engine_per_test() -> None:
     await engine.dispose()
 
 
-async def _setup_org_admin(prefix: str, password: str) -> tuple[uuid.UUID, uuid.UUID, str]:
+async def _setup_tenant_admin(prefix: str, password: str) -> tuple[uuid.UUID, uuid.UUID, str]:
     suffix = uuid.uuid4().hex[:8]
     email = f"{prefix}-{suffix}@synthetic-sec.local"
     async with AsyncSessionLocal() as db:
-        org = Organization(code=f"SEC-{prefix}-{suffix}", name=f"安全测试机构-{suffix}")
+        org = Tenant(code=f"SEC-{prefix}-{suffix}", name=f"安全测试租户-{suffix}")
         db.add(org)
         await db.flush()
         user = User(
-            org_id=org.id,
+            tenant_id=org.id,
             email=email,
             full_name=f"管理员{suffix[:4]}",
             password_hash=hash_password(password),
-            is_org_admin=True,
+            is_tenant_admin=True,
         )
         db.add(user)
         await db.commit()
         return org.id, user.id, email
 
 
-async def _add_member(org_id: uuid.UUID, prefix: str, password: str) -> tuple[uuid.UUID, str]:
+async def _add_member(tenant_id: uuid.UUID, prefix: str, password: str) -> tuple[uuid.UUID, str]:
     suffix = uuid.uuid4().hex[:8]
     email = f"{prefix}-{suffix}@synthetic-sec.local"
     async with AsyncSessionLocal() as db:
         user = User(
-            org_id=org_id,
+            tenant_id=tenant_id,
             email=email,
             full_name=f"成员{suffix[:4]}",
             password_hash=hash_password(password),
-            is_org_admin=False,
+            is_tenant_admin=False,
         )
         db.add(user)
         await db.commit()
@@ -64,12 +64,14 @@ async def _login(client: AsyncClient, email: str, password: str) -> str:
 
 async def test_p0_1_cross_study_audit_log_isolation_and_like_escaping() -> None:
     pw = "SyntheticSec!2026"
-    org_id, _, admin_email = await _setup_org_admin("auditiso", pw)
-    pm_a_id, pm_a_email = await _add_member(org_id, "pma", pw)
+    tenant_id, _, admin_email = await _setup_tenant_admin("auditiso", pw)
+    _, _, other_admin_email = await _setup_tenant_admin("auditother", pw)
+    pm_a_id, pm_a_email = await _add_member(tenant_id, "pma", pw)
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         admin_tok = await _login(client, admin_email, pw)
+        other_admin_tok = await _login(client, other_admin_email, pw)
 
         study_a = (
             await client.post(
@@ -96,15 +98,35 @@ async def test_p0_1_cross_study_audit_log_isolation_and_like_escaping() -> None:
 
         pm_a_tok = await _login(client, pm_a_email, pw)
 
-        # Study A PM MUST see Study A logs, MUST NOT see Study B logs
-        logs_resp = await client.get(
+        # Non-tenant-admin (including study-wide PM) MUST be denied audit logs & export (403)
+        pm_logs_resp = await client.get(
             "/api/v1/audit/logs", headers={"Authorization": f"Bearer {pm_a_tok}"}
         )
-        assert logs_resp.status_code == 200
-        targets = {row["target_label"] for row in logs_resp.json()}
+        assert pm_logs_resp.status_code == 403
+        pm_csv_resp = await client.get(
+            "/api/v1/audit/logs/export.csv", headers={"Authorization": f"Bearer {pm_a_tok}"}
+        )
+        assert pm_csv_resp.status_code == 403
+
+        # Tenant admin sees own tenant logs filtered by study_id; cross-tenant admin sees none
+        study_a_logs = await client.get(
+            "/api/v1/audit/logs",
+            params={"study_id": study_a["id"]},
+            headers={"Authorization": f"Bearer {admin_tok}"},
+        )
+        assert study_a_logs.status_code == 200
+        targets = {row["target_label"] for row in study_a_logs.json()}
         assert study_a["code"] in targets
         assert study_b["code"] not in targets
-        assert admin_email not in targets
+
+        other_logs = await client.get(
+            "/api/v1/audit/logs",
+            headers={"Authorization": f"Bearer {other_admin_tok}"},
+        )
+        assert other_logs.status_code == 200
+        other_targets = {row["target_label"] for row in other_logs.json()}
+        assert study_a["code"] not in other_targets
+        assert study_b["code"] not in other_targets
 
         # ILIKE wildcard escaping: searching literal "%" must NOT return unrelated logs
         pct_resp = await client.get(
@@ -118,11 +140,11 @@ async def test_p0_1_cross_study_audit_log_isolation_and_like_escaping() -> None:
 
 async def test_p0_2_and_p0_3_privilege_escalation_partial_unique_and_auditor_conflict() -> None:
     pw = "SyntheticSec!2026"
-    org_id, _, admin_email = await _setup_org_admin("privesc", pw)
-    site_pm_id, site_pm_email = await _add_member(org_id, "sitepm", pw)
-    study_pm_id, study_pm_email = await _add_member(org_id, "studypm", pw)
-    target_id, _ = await _add_member(org_id, "target", pw)
-    auditor_id, _ = await _add_member(org_id, "aud", pw)
+    tenant_id, _, admin_email = await _setup_tenant_admin("privesc", pw)
+    site_pm_id, site_pm_email = await _add_member(tenant_id, "sitepm", pw)
+    study_pm_id, study_pm_email = await _add_member(tenant_id, "studypm", pw)
+    target_id, _ = await _add_member(tenant_id, "target", pw)
+    auditor_id, _ = await _add_member(tenant_id, "aud", pw)
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -228,7 +250,7 @@ async def test_p0_2_and_p0_3_privilege_escalation_partial_unique_and_auditor_con
     async with AsyncSessionLocal() as db:
         db.add(
             StudyMembership(
-                org_id=org_id,
+                tenant_id=tenant_id,
                 user_id=target_id,
                 study_id=uuid.UUID(study_id),
                 site_id=None,
@@ -243,7 +265,7 @@ async def test_p0_2_and_p0_3_privilege_escalation_partial_unique_and_auditor_con
 
 async def test_p0_4_deleting_site_preserves_append_only_audit_snapshot() -> None:
     pw = "SyntheticSec!2026"
-    _, _, admin_email = await _setup_org_admin("delsite", pw)
+    _, _, admin_email = await _setup_tenant_admin("delsite", pw)
     transport = ASGITransport(app=app)
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -277,7 +299,7 @@ async def test_p0_4_deleting_site_preserves_append_only_audit_snapshot() -> None
 
 async def test_p1_5_p1_6_logout_without_bearer_locked_refresh_and_cookie_path() -> None:
     pw = "SyntheticSec!2026"
-    _, user_id, email = await _setup_org_admin("toksec", pw)
+    _, user_id, email = await _setup_tenant_admin("toksec", pw)
     transport = ASGITransport(app=app)
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -320,7 +342,7 @@ async def test_p1_5_p1_6_logout_without_bearer_locked_refresh_and_cookie_path() 
 
 async def test_p1_7_and_p1_8_empty_draft_publish_dup_codes_and_csv_sanitization() -> None:
     pw = "SyntheticSec!2026"
-    org_id, user_id, admin_email = await _setup_org_admin("critsec", pw)
+    tenant_id, user_id, admin_email = await _setup_tenant_admin("critsec", pw)
 
     # Unit checks for CSV formula injection edge cases
     assert _safe_csv_cell("\t=1+1").startswith("'")
@@ -390,7 +412,7 @@ async def test_p1_7_and_p1_8_empty_draft_publish_dup_codes_and_csv_sanitization(
         async with AsyncSessionLocal() as db:
             await record_audit_event(
                 db,
-                org_id=org_id,
+                tenant_id=tenant_id,
                 study_id=uuid.UUID(study_id),
                 actor_user_id=user_id,
                 actor_name="管理员",

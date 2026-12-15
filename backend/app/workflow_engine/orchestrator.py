@@ -257,7 +257,7 @@ async def execute_assessment_run(run_id: uuid.UUID) -> str:
             case.active_run_id = run.id
             await record_audit_event(
                 db,
-                org_id=run.org_id,
+                tenant_id=run.tenant_id,
                 study_id=run.study_id,
                 site_id=run.site_id,
                 actor_user_id=run.created_by,

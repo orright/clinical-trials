@@ -7,7 +7,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from app.audit.models import AuditLog
-from app.auth.models import Organization, User
+from app.auth.models import Tenant, User
 from app.auth.security import hash_password
 from app.core.database import AsyncSessionLocal, engine
 from app.main import app
@@ -32,23 +32,23 @@ async def test_m4_report_preview_pdf_md_json_export_zero_phi_and_rbac() -> None:
     }
 
     async with AsyncSessionLocal() as db:
-        org = Organization(code=f"M4ORG-{suffix}", name=f"M4机构-{suffix}")
+        org = Tenant(code=f"M4ORG-{suffix}", name=f"M4租户-{suffix}")
         db.add(org)
         await db.flush()
         pw_hash = hash_password(password)
         user_ids: dict[str, str] = {}
         for key, email in emails.items():
             u = User(
-                org_id=org.id,
+                tenant_id=org.id,
                 email=email,
                 full_name=f"M4{key}{suffix[:3]}",
                 password_hash=pw_hash,
-                is_org_admin=(key == "admin"),
+                is_tenant_admin=(key == "admin"),
             )
             db.add(u)
             await db.flush()
             user_ids[key] = str(u.id)
-        org_id = org.id
+        tenant_id = org.id
         await db.commit()
 
     transport = ASGITransport(app=app)
@@ -246,7 +246,7 @@ async def test_m4_report_preview_pdf_md_json_export_zero_phi_and_rbac() -> None:
                 (
                     await db.execute(
                         select(AuditLog).where(
-                            AuditLog.org_id == org_id,
+                            AuditLog.tenant_id == tenant_id,
                             AuditLog.action_code == "REPORT_EXPORTED",
                         )
                     )

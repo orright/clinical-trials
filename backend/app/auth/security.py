@@ -23,13 +23,13 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: uuid.UUID, org_id: uuid.UUID) -> tuple[str, int]:
+def create_access_token(user_id: uuid.UUID, tenant_id: uuid.UUID) -> tuple[str, int]:
     settings = get_settings()
     ttl_seconds = settings.jwt_access_token_expire_minutes * 60
     now = datetime.now(UTC)
     payload = {
         "sub": str(user_id),
-        "org_id": str(org_id),
+        "tenant_id": str(tenant_id),
         "type": "access",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=ttl_seconds)).timestamp()),

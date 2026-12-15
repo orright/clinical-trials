@@ -6,7 +6,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
-from app.auth.models import Organization, User
+from app.auth.models import Tenant, User
 from app.auth.security import hash_password
 from app.cases.models import CaseDocument, DocumentParseStatus, ScreeningCase
 from app.core.database import AsyncSessionLocal, engine
@@ -29,7 +29,7 @@ async def _setup_m3_case(password: str) -> dict[str, object]:
     aud_email = f"m3-aud-{suffix}@synthetic-m3.local"
 
     async with AsyncSessionLocal() as db:
-        org = Organization(code=f"M3ORG-{suffix}", name=f"M3机构-{suffix}")
+        org = Tenant(code=f"M3ORG-{suffix}", name=f"M3租户-{suffix}")
         db.add(org)
         await db.flush()
         pw_hash = hash_password(password)
@@ -41,11 +41,11 @@ async def _setup_m3_case(password: str) -> dict[str, object]:
             ("aud", aud_email, False),
         ]:
             u = User(
-                org_id=org.id,
+                tenant_id=org.id,
                 email=email,
                 full_name=f"M3{key}{suffix[:3]}",
                 password_hash=pw_hash,
-                is_org_admin=is_admin,
+                is_tenant_admin=is_admin,
             )
             db.add(u)
             await db.flush()
@@ -308,7 +308,7 @@ async def test_m3_run_v1_overrides_run_v2_smart_inheritance_and_finalization() -
             assert case_obj is not None
             db.add(
                 CaseDocument(
-                    org_id=case_obj.org_id,
+                    tenant_id=case_obj.tenant_id,
                     study_id=case_obj.study_id,
                     site_id=case_obj.site_id,
                     case_id=case_obj.id,
@@ -317,7 +317,7 @@ async def test_m3_run_v1_overrides_run_v2_smart_inheritance_and_finalization() -
                     detected_extension=".pdf",
                     file_size_bytes=1234,
                     sha256_hash=uuid.uuid4().hex,
-                    quarantine_key=f"quarantine/{case_obj.org_id}/{case_obj.id}/supp.pdf",
+                    quarantine_key=f"quarantine/{case_obj.tenant_id}/{case_obj.id}/supp.pdf",
                     parse_status=DocumentParseStatus.PARSING.value,
                 )
             )

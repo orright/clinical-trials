@@ -109,16 +109,16 @@ def test_aes256_gcm_vault_roundtrip_and_aad_isolation() -> None:
     case_id = uuid.uuid4()
     mapping = {"[PATIENT_NAME_1]": "张合成", "[ID_CARD_1]": "31010120240723123X"}
 
-    enc = encrypt_pii_mapping(mapping, org_id=org_a, case_id=case_id)
+    enc = encrypt_pii_mapping(mapping, tenant_id=org_a, case_id=case_id)
     assert enc.entity_count == 2
     assert "张合成" not in enc.ciphertext_b64
 
-    dec = decrypt_pii_mapping(enc.ciphertext_b64, enc.nonce_b64, org_id=org_a, case_id=case_id)
+    dec = decrypt_pii_mapping(enc.ciphertext_b64, enc.nonce_b64, tenant_id=org_a, case_id=case_id)
     assert dec == mapping
 
     # Cross-tenant AAD mismatch MUST fail cryptographic authentication
     with pytest.raises(InvalidTag):
-        decrypt_pii_mapping(enc.ciphertext_b64, enc.nonce_b64, org_id=org_b, case_id=case_id)
+        decrypt_pii_mapping(enc.ciphertext_b64, enc.nonce_b64, tenant_id=org_b, case_id=case_id)
 
 
 def test_compliant_endpoint_allowlist_blocks_untrusted_hosts() -> None:

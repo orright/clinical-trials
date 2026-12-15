@@ -449,7 +449,7 @@
       <span>选 App 页（我的工作台）— 切换角色查看四级作用域显隐差异</span>
     </div>
     <div class="wf-controls" role="group" aria-label="切换预览角色">
-      <button class="wf-btn active" data-role="admin">机构管理员 · 沈默</button>
+      <button class="wf-btn active" data-role="admin">租户管理员 · 沈默</button>
       <button class="wf-btn" data-role="pm">项目经理 PM · 周岚</button>
       <button class="wf-btn" data-role="cra">监查员 CRA · 林清</button>
       <button class="wf-btn" data-role="crc">协调员 CRC · 陈宁</button>
@@ -485,13 +485,13 @@
     <div class="topbar-right">
       <div class="org-pill">
         <span>租户</span>
-        <strong style="color: var(--ink-primary);">华东儿科临床研究联盟</strong>
-        <span class="font-mono" style="color: var(--ink-muted);">ORG-PED-CN</span>
+        <strong style="color: var(--ink-primary);">星海临床研发服务（上海）有限公司</strong>
+        <span class="font-mono" style="color: var(--ink-muted);">TENANT-SH-CRO</span>
       </div>
       <div class="user-chip">
         <div class="avatar" id="u-avatar">沈</div>
         <span class="user-name" id="u-name">沈默</span>
-        <span class="role-badge" id="u-role">机构管理员</span>
+        <span class="role-badge" id="u-role">租户管理员</span>
       </div>
     </div>
   </header>
@@ -504,7 +504,7 @@
       </div>
       <div class="account-meta">
         <div>登录邮箱：<strong class="font-mono" id="u-email">admin@huadong-ped.org</strong></div>
-        <div id="u-scope-desc">作用域：本机构全部试验项目与研究中心</div>
+        <div id="u-scope-desc">作用域：当前租户全部试验项目与研究中心</div>
       </div>
     </section>
 
@@ -585,12 +585,12 @@
 
     <!-- Governance & Compliance -->
     <div class="section-head" id="gov-section-head">
-      <h2 class="section-title">机构治理与合规审计</h2>
+      <h2 class="section-title">租户治理与合规审计</h2>
       <span class="section-note">按当前登录角色的四级作用域条件展示</span>
     </div>
 
     <div class="app-grid" id="gov-section-grid">
-      <!-- App 3: Org & User Admin (Org Admin only) -->
+      <!-- App 3: Tenant & User Admin (Tenant Admin only) -->
       <a class="app-card" id="card-org" href="#">
         <div>
           <div class="app-card-top">
@@ -605,20 +605,20 @@
               </div>
               <div>
                 <div class="app-name">
-                  机构与账号管理
-                  <span class="scope-tag">Org Admin 专属</span>
+                  租户与账号管理
+                  <span class="scope-tag">Tenant Admin 专属</span>
                 </div>
-                <div class="app-en">Organization &amp; Directory · /org</div>
+                <div class="app-en">Tenant &amp; Access · /tenant</div>
               </div>
             </div>
           </div>
           <p class="app-desc" style="margin-top: 12px;">
-            维护所属临床机构（租户）档案、成员账号开通、初始密码重置与登录锁定解除；所有变更自动写入只追加审计日志。
+            维护当前租户档案、租户目录、成员账号开通、初始密码重置与登录锁定解除；所有变更自动写入只追加审计日志。
           </p>
         </div>
         <div class="app-footer">
           <div class="metrics">
-            <span>机构成员 <strong class="font-mono">14</strong></span>
+            <span>租户成员 <strong class="font-mono">14</strong></span>
             <span>锁定账号 <strong class="font-mono">0</strong></span>
           </div>
           <span class="cta-pill cta-secondary">进入管理 →</span>
@@ -699,7 +699,7 @@
 
     <div class="wireframe-callout">
       <strong>IA 决策提示（对应文档开放问题 #1、#2）：</strong>
-      切换上方角色按钮可对比效果——例如 <code>CRA / CRC</code> 仅见「入组审核」主卡片与「最近访问项目」，隐藏机构/标准管理入口；<code>独立审计员</code> 仅见只读「入组审核」与「合规审计中心」，且受数据库约束 <code>ck_auditor_never_unredacted_pii</code> 永久禁止查看未脱敏患者原件。
+      切换上方角色按钮可对比效果——例如 <code>CRA / CRC</code> 仅见「入组审核」主卡片与「最近访问项目」，隐藏租户/标准管理入口；<code>独立审计员</code> 仅见只读「入组审核」与「合规审计中心」，且受数据库约束 <code>ck_auditor_never_unredacted_pii</code> 永久禁止查看未脱敏患者原件。
     </div>
 
     <footer class="footer">
@@ -713,16 +713,16 @@
       admin: {
         avatar: "沈",
         name: "沈默",
-        role: "机构管理员",
+        role: "租户管理员",
         email: "admin@huadong-ped.org",
-        scopeDesc: "作用域：本机构全部试验项目与研究中心（is_org_admin = true）",
+        scopeDesc: "作用域：当前租户全部试验项目与研究中心（is_tenant_admin = true）",
         screeningTag: "全项目 · 3 项",
         screeningTagReadonly: false,
         metricsHtml: '<span>授权项目 <strong class="font-mono">3</strong></span><span>待审核 <strong class="font-mono">5</strong></span><span>审核中 <strong class="font-mono">2</strong></span>',
         showStudies: true,
         showOrg: true,
         showAudit: true,
-        auditTag: "只追加 · 全机构",
+        auditTag: "只追加 · 全租户",
         showRow2: true
       },
       pm: {

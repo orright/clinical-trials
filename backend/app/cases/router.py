@@ -126,7 +126,7 @@ async def list_study_cases(
 ) -> list[CaseSummaryOut]:
     study = await ensure_study_access(db, auth, study_id)
     stmt = select(ScreeningCase).where(
-        ScreeningCase.org_id == auth.org.id,
+        ScreeningCase.tenant_id == auth.tenant.id,
         ScreeningCase.study_id == study.id,
         ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
     )
@@ -158,7 +158,7 @@ async def create_screening_case(
         db, auth, study_id, site_id, allowed_roles=_CASE_WRITE_ROLES
     )
     case = ScreeningCase(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         site_id=site.id,
         screening_id=payload.screening_id.upper(),
@@ -180,7 +180,7 @@ async def create_screening_case(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         site_id=site.id,
         actor_user_id=auth.user.id,
@@ -206,7 +206,7 @@ async def resolve_case_by_screening_id(
         await db.execute(
             select(ScreeningCase)
             .where(
-                ScreeningCase.org_id == auth.org.id,
+                ScreeningCase.tenant_id == auth.tenant.id,
                 ScreeningCase.screening_id == screening_id.strip().upper(),
                 ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
             )
@@ -230,7 +230,7 @@ async def get_case_detail(
     case = await db.get(ScreeningCase, case_id)
     if (
         case is None
-        or case.org_id != auth.org.id
+        or case.tenant_id != auth.tenant.id
         or case.workflow_status == CaseWorkflowStatus.DELETING.value
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
@@ -250,7 +250,7 @@ async def purge_screening_case(
     case = (
         await db.execute(
             select(ScreeningCase)
-            .where(ScreeningCase.id == case_id, ScreeningCase.org_id == auth.org.id)
+            .where(ScreeningCase.id == case_id, ScreeningCase.tenant_id == auth.tenant.id)
             .with_for_update()
         )
     ).scalar_one_or_none()
@@ -271,9 +271,9 @@ async def purge_screening_case(
 
     # Phase 2: Physically wipe quarantine & verified S3 objects + Redis keys + DB rows
     storage = get_storage_service()
-    purged_quarantine = await storage.delete_prefix(f"quarantine/{auth.org.id}/{case_id}/")
-    purged_verified = await storage.delete_prefix(f"cases/{auth.org.id}/{case_id}/")
-    evict_preview_cache_prefix(f"cases/{auth.org.id}/{case_id}/")
+    purged_quarantine = await storage.delete_prefix(f"quarantine/{auth.tenant.id}/{case_id}/")
+    purged_verified = await storage.delete_prefix(f"cases/{auth.tenant.id}/{case_id}/")
+    evict_preview_cache_prefix(f"cases/{auth.tenant.id}/{case_id}/")
     total_purged = purged_quarantine + purged_verified
 
     redis = get_redis()
@@ -282,7 +282,7 @@ async def purge_screening_case(
     await db.execute(delete(ScreeningCase).where(ScreeningCase.id == case_id))
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         site_id=site.id,
         actor_user_id=auth.user.id,
@@ -313,7 +313,7 @@ async def stream_case_events(
     case = await db.get(ScreeningCase, case_id)
     if (
         case is None
-        or case.org_id != auth.org.id
+        or case.tenant_id != auth.tenant.id
         or case.workflow_status == CaseWorkflowStatus.DELETING.value
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")

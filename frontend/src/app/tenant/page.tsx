@@ -3,39 +3,42 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import { OrgDirectoryPanel } from "@/components/org/org-directory-panel";
+import { AdminOnlyNotice } from "@/components/shell/admin-only-notice";
 import { AppShell } from "@/components/shell/app-shell";
+import { TenantDirectoryPanel } from "@/components/tenant/tenant-directory-panel";
 import { Button } from "@/components/ui/button";
+import { ArrowLeftIcon } from "@/components/ui/icons";
 import {
-  createOrgUserApi,
-  fetchOrgDirectoryApi,
-  fetchOrgOverviewApi,
-  fetchOrgUsersApi,
-  updateOrgProfileApi,
-  updateOrgUserApi,
-  type ApiOrgDirectoryItem,
-  type ApiOrgOverview,
-  type ApiOrgUser,
+  createTenantUserApi,
+  fetchTenantDirectoryApi,
+  fetchTenantOverviewApi,
+  fetchTenantUsersApi,
+  updateTenantProfileApi,
+  updateTenantUserApi,
+  type ApiTenantDirectoryItem,
+  type ApiTenantOverview,
+  type ApiTenantUser,
 } from "@/lib/api-admin";
 import { ApiError, getAuthSession } from "@/lib/api-client";
 
-export default function OrgManagementPage() {
+export default function TenantManagementPage() {
   const [loading, setLoading] = useState(true);
-  const [org, setOrg] = useState<ApiOrgOverview | null>(null);
-  const [orgDirectory, setOrgDirectory] = useState<ApiOrgDirectoryItem[]>([]);
-  const [users, setUsers] = useState<ApiOrgUser[]>([]);
+  const [isTenantAdmin, setIsTenantAdmin] = useState(false);
+  const [tenant, setTenant] = useState<ApiTenantOverview | null>(null);
+  const [tenantDirectory, setTenantDirectory] = useState<ApiTenantDirectoryItem[]>([]);
+  const [users, setUsers] = useState<ApiTenantUser[]>([]);
   const [canListUsers, setCanListUsers] = useState(true);
   const [currentUserId, setCurrentUserId] = useState("");
 
-  const [editingOrgName, setEditingOrgName] = useState(false);
-  const [orgNameDraft, setOrgNameDraft] = useState("");
+  const [editingTenantName, setEditingTenantName] = useState(false);
+  const [tenantNameDraft, setTenantNameDraft] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [newEmail, setNewEmail] = useState("");
   const [newName, setNewName] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newIsAdmin, setNewIsAdmin] = useState(false);
 
-  const [resetTarget, setResetTarget] = useState<ApiOrgUser | null>(null);
+  const [resetTarget, setResetTarget] = useState<ApiTenantUser | null>(null);
   const [resetPassword, setResetPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -44,21 +47,33 @@ export default function OrgManagementPage() {
   const loadData = useCallback(async () => {
     const session = getAuthSession();
     if (!session) {
+      setIsTenantAdmin(false);
       setLoading(false);
       return;
     }
     setCurrentUserId(session.user.id);
+    setIsTenantAdmin(session.user.is_tenant_admin);
+    if (!session.user.is_tenant_admin) {
+      setTenant(null);
+      setTenantDirectory([]);
+      setUsers([]);
+      setCanListUsers(false);
+      setLoading(false);
+      return;
+    }
     try {
-      const overview = await fetchOrgOverviewApi();
-      setOrg(overview);
-      setOrgNameDraft(overview.name);
-      if (overview.can_manage_org) {
-        setOrgDirectory(await fetchOrgDirectoryApi().catch(() => [] as ApiOrgDirectoryItem[]));
+      const overview = await fetchTenantOverviewApi();
+      setTenant(overview);
+      setTenantNameDraft(overview.name);
+      if (overview.can_manage_tenant) {
+        setTenantDirectory(
+          await fetchTenantDirectoryApi().catch(() => [] as ApiTenantDirectoryItem[]),
+        );
       } else {
-        setOrgDirectory([]);
+        setTenantDirectory([]);
       }
       try {
-        setUsers(await fetchOrgUsersApi());
+        setUsers(await fetchTenantUsersApi());
         setCanListUsers(true);
       } catch (err) {
         if (err instanceof ApiError && err.status === 403) {
@@ -69,7 +84,7 @@ export default function OrgManagementPage() {
         }
       }
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "加载机构信息失败");
+      setErrorMsg(err instanceof ApiError ? err.message : "加载租户信息失败");
     } finally {
       setLoading(false);
     }
@@ -82,17 +97,17 @@ export default function OrgManagementPage() {
     return () => window.removeEventListener("cra-auth-changed", onAuth);
   }, [loadData]);
 
-  const handleSaveOrgName = async () => {
-    if (!orgNameDraft.trim()) return;
+  const handleSaveTenantName = async () => {
+    if (!tenantNameDraft.trim()) return;
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const updated = await updateOrgProfileApi(orgNameDraft.trim());
-      setOrg(updated);
-      setEditingOrgName(false);
-      setNotice("已更新机构名称并写入审计日志");
+      const updated = await updateTenantProfileApi(tenantNameDraft.trim());
+      setTenant(updated);
+      setEditingTenantName(false);
+      setNotice("已更新租户名称并写入审计日志");
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "更新机构名称失败");
+      setErrorMsg(err instanceof ApiError ? err.message : "更新租户名称失败");
     } finally {
       setSubmitting(false);
     }
@@ -106,11 +121,11 @@ export default function OrgManagementPage() {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      await createOrgUserApi({
+      await createTenantUserApi({
         email: newEmail.trim(),
         full_name: newName.trim(),
         password: newPassword,
-        is_org_admin: newIsAdmin,
+        is_tenant_admin: newIsAdmin,
       });
       setCreateOpen(false);
       setNewEmail("");
@@ -118,7 +133,7 @@ export default function OrgManagementPage() {
       setNewPassword("");
       setNewIsAdmin(false);
       await loadData();
-      setNotice("已创建新机构成员账号，可前往「项目管理」分配试验/中心权限");
+      setNotice("已创建新成员账号，可前往「项目管理」分配试验/中心权限");
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "新增成员失败");
     } finally {
@@ -126,10 +141,10 @@ export default function OrgManagementPage() {
     }
   };
 
-  const handleToggleActive = async (u: ApiOrgUser) => {
+  const handleToggleActive = async (u: ApiTenantUser) => {
     setErrorMsg(null);
     try {
-      await updateOrgUserApi(u.id, { is_active: !u.is_active });
+      await updateTenantUserApi(u.id, { is_active: !u.is_active });
       await loadData();
       setNotice(`已${u.is_active ? "停用" : "启用"}成员账号 ${u.email}`);
     } catch (err) {
@@ -137,21 +152,21 @@ export default function OrgManagementPage() {
     }
   };
 
-  const handleToggleAdmin = async (u: ApiOrgUser) => {
+  const handleToggleAdmin = async (u: ApiTenantUser) => {
     setErrorMsg(null);
     try {
-      await updateOrgUserApi(u.id, { is_org_admin: !u.is_org_admin });
+      await updateTenantUserApi(u.id, { is_tenant_admin: !u.is_tenant_admin });
       await loadData();
-      setNotice(`已更新 ${u.full_name} 的机构管理员权限`);
+      setNotice(`已更新 ${u.full_name} 的租户管理员权限`);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "更新管理员角色失败");
     }
   };
 
-  const handleUnlock = async (u: ApiOrgUser) => {
+  const handleUnlock = async (u: ApiTenantUser) => {
     setErrorMsg(null);
     try {
-      await updateOrgUserApi(u.id, { unlock_account: true });
+      await updateTenantUserApi(u.id, { unlock_account: true });
       await loadData();
       setNotice(`已解除 ${u.email} 的登录锁定`);
     } catch (err) {
@@ -167,7 +182,7 @@ export default function OrgManagementPage() {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      await updateOrgUserApi(resetTarget.id, { new_password: resetPassword });
+      await updateTenantUserApi(resetTarget.id, { new_password: resetPassword });
       setResetTarget(null);
       setResetPassword("");
       setNotice(`已重置 ${resetTarget.email} 的登录密码并吊销旧会话`);
@@ -184,27 +199,30 @@ export default function OrgManagementPage() {
       topBar={
         <>
           <div className="flex min-w-0 items-center gap-2">
+            <Link
+              href="/workspace"
+              className="inline-flex h-[30px] shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-toolbar)] px-2.5 text-[12px] font-semibold text-[var(--ink-primary)] transition-colors hover:border-[var(--brand)] hover:bg-[var(--bg-selected)] hover:text-[var(--brand)]"
+            >
+              <ArrowLeftIcon width={13} height={13} />
+              <span className="hidden sm:inline">我的工作台</span>
+            </Link>
+            <span className="hidden text-[var(--border-strong)] sm:inline">/</span>
             <h1 className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
-              机构与成员管理
+              租户与账号管理
             </h1>
-            {org && (
+            {tenant && (
               <>
                 <span className="hidden text-[var(--border-strong)] sm:inline">/</span>
                 <span className="font-mono-num hidden truncate text-[13px] font-semibold text-[var(--ink-secondary)] sm:inline">
-                  {org.code} · {org.name}
+                  {tenant.code} · {tenant.name}
                 </span>
               </>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Link href="/studies" className="hidden sm:inline-block">
-              <Button variant="secondary" size="sm">
-                前往项目管理 →
-              </Button>
-            </Link>
-            {org?.can_manage_org && (
+            {tenant?.can_manage_tenant && (
               <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-                <span className="hidden sm:inline">+ 新增机构成员</span>
+                <span className="hidden sm:inline">+ 新增成员账号</span>
                 <span className="sm:hidden">+ 新增成员</span>
               </Button>
             )}
@@ -214,8 +232,10 @@ export default function OrgManagementPage() {
     >
       {loading ? (
         <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
-          正在加载机构数据…
+          正在加载租户数据…
         </div>
+      ) : !isTenantAdmin ? (
+        <AdminOnlyNotice moduleName="租户与账号管理" />
       ) : (
         <div className="h-full overflow-y-auto bg-[var(--bg-canvas)] p-3.5 md:p-6">
           <div className="mx-auto max-w-[1120px] space-y-5">
@@ -241,27 +261,27 @@ export default function OrgManagementPage() {
               </div>
             )}
 
-            {/* Organization Profile Card */}
-            {org && (
+            {/* Tenant Profile Card */}
+            {tenant && (
               <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-card)]">
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
                   <div>
                     <div className="text-[11.5px] font-semibold text-[var(--ink-muted)]">
-                      当前所属机构（Org 级租户硬隔离）
+                      当前所属租户（租户级强隔离）
                     </div>
-                    {editingOrgName ? (
+                    {editingTenantName ? (
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         <input
                           type="text"
-                          value={orgNameDraft}
-                          onChange={(e) => setOrgNameDraft(e.target.value)}
+                          value={tenantNameDraft}
+                          onChange={(e) => setTenantNameDraft(e.target.value)}
                           className="h-8 w-full rounded border border-[var(--border-strong)] px-2.5 text-[14px] sm:w-[320px]"
                         />
                         <Button
                           variant="primary"
                           size="sm"
                           disabled={submitting}
-                          onClick={() => void handleSaveOrgName()}
+                          onClick={() => void handleSaveTenantName()}
                         >
                           保存
                         </Button>
@@ -269,8 +289,8 @@ export default function OrgManagementPage() {
                           variant="secondary"
                           size="sm"
                           onClick={() => {
-                            setEditingOrgName(false);
-                            setOrgNameDraft(org.name);
+                            setEditingTenantName(false);
+                            setTenantNameDraft(tenant.name);
                           }}
                         >
                           取消
@@ -279,15 +299,15 @@ export default function OrgManagementPage() {
                     ) : (
                       <div className="mt-1 flex items-center gap-2.5">
                         <h2 className="text-[18px] font-bold text-[var(--ink-primary)]">
-                          {org.name}
+                          {tenant.name}
                         </h2>
                         <span className="font-mono-num rounded bg-[var(--bg-toolbar)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--ink-secondary)]">
-                          {org.code}
+                          {tenant.code}
                         </span>
-                        {org.can_manage_org && (
+                        {tenant.can_manage_tenant && (
                           <button
                             type="button"
-                            onClick={() => setEditingOrgName(true)}
+                            onClick={() => setEditingTenantName(true)}
                             className="cursor-pointer text-[12px] font-semibold text-[var(--brand)] hover:underline"
                           >
                             修改名称
@@ -297,16 +317,16 @@ export default function OrgManagementPage() {
                     )}
                   </div>
                   <div className="font-mono-num text-[12px] text-[var(--ink-muted)]">
-                    创建日期：{org.created_at.slice(0, 10)}
+                    创建日期：{tenant.created_at.slice(0, 10)}
                   </div>
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {[
-                    ["机构成员数", `${org.user_count} 人`],
-                    ["试验项目数", `${org.study_count} 项`],
-                    ["参研中心数", `${org.site_count} 个`],
-                    ["在管受试者案例", `${org.case_count} 例`],
+                    ["租户成员数", `${tenant.user_count} 人`],
+                    ["试验项目数", `${tenant.study_count} 项`],
+                    ["参研中心数", `${tenant.site_count} 个`],
+                    ["在管受试者案例", `${tenant.case_count} 例`],
                   ].map(([label, val]) => (
                     <div
                       key={label}
@@ -322,10 +342,10 @@ export default function OrgManagementPage() {
               </section>
             )}
 
-            {/* Multi-Tenant Organization Directory (Org Admin Only) */}
-            {org?.can_manage_org && (
-              <OrgDirectoryPanel
-                orgs={orgDirectory}
+            {/* Multi-Tenant Directory (Tenant Admin Only) */}
+            {tenant?.can_manage_tenant && (
+              <TenantDirectoryPanel
+                tenants={tenantDirectory}
                 onReload={loadData}
                 onNotice={(msg) => {
                   setErrorMsg(null);
@@ -343,7 +363,7 @@ export default function OrgManagementPage() {
               <section className="rounded-[var(--radius-lg)] border border-[var(--brand)]/35 bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-card)]">
                 <div className="flex items-center justify-between">
                   <h3 className="text-[14px] font-bold text-[var(--ink-primary)]">
-                    新增机构成员账号
+                    新增租户成员账号
                   </h3>
                   <button
                     type="button"
@@ -392,7 +412,7 @@ export default function OrgManagementPage() {
                       checked={newIsAdmin}
                       onChange={(e) => setNewIsAdmin(e.target.checked)}
                     />
-                    <span>授予机构管理员身份（可创建项目、管理账号与分配授权）</span>
+                    <span>授予租户管理员身份（可创建项目、管理账号与分配授权）</span>
                   </label>
                   <Button
                     variant="primary"
@@ -444,11 +464,11 @@ export default function OrgManagementPage() {
               </section>
             )}
 
-            {/* Organization Member Table */}
+            {/* Tenant Member Table */}
             <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
               <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
                 <h3 className="text-[14px] font-bold text-[var(--ink-primary)]">
-                  机构成员目录（{users.length}）
+                  租户成员目录（{users.length}）
                 </h3>
                 <span className="text-[11.5px] text-[var(--ink-muted)]">
                   项目/中心级角色（PM/CRA/CRC/Auditor）及原件查看权限请在「项目管理」中按试验分配
@@ -457,7 +477,7 @@ export default function OrgManagementPage() {
 
               {!canListUsers ? (
                 <div className="p-8 text-center text-[13px] text-[var(--ink-muted)]">
-                  当前角色无机构成员目录管理权限，如需新增成员或调整授权请联系机构管理员。
+                  当前角色无成员目录管理权限，如需新增成员或调整授权请联系租户管理员。
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -466,7 +486,7 @@ export default function OrgManagementPage() {
                       <tr className="border-b border-[var(--border)] bg-[var(--bg-toolbar)] text-[var(--ink-muted)]">
                         <th className="px-4 py-2.5 font-semibold">姓名</th>
                         <th className="px-4 py-2.5 font-semibold">登录邮箱</th>
-                        <th className="px-4 py-2.5 font-semibold">机构身份</th>
+                        <th className="px-4 py-2.5 font-semibold">租户身份</th>
                         <th className="px-4 py-2.5 font-semibold">项目授权数</th>
                         <th className="px-4 py-2.5 font-semibold">账号状态</th>
                         <th className="px-4 py-2.5 text-right font-semibold">管理操作</th>
@@ -491,13 +511,13 @@ export default function OrgManagementPage() {
                               {u.email}
                             </td>
                             <td className="px-4 py-2.5">
-                              {u.is_org_admin ? (
+                              {u.is_tenant_admin ? (
                                 <span className="rounded bg-[var(--brand-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--brand)]">
-                                  机构管理员
+                                  租户管理员
                                 </span>
                               ) : (
                                 <span className="rounded bg-[var(--bg-toolbar)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)]">
-                                  机构成员
+                                  租户成员
                                 </span>
                               )}
                             </td>
@@ -520,7 +540,7 @@ export default function OrgManagementPage() {
                               )}
                             </td>
                             <td className="space-x-2.5 px-4 py-2.5 text-right text-[12px]">
-                              {org?.can_manage_org && (
+                              {tenant?.can_manage_tenant && (
                                 <>
                                   {!isSelf && (
                                     <button
@@ -528,7 +548,7 @@ export default function OrgManagementPage() {
                                       onClick={() => void handleToggleAdmin(u)}
                                       className="cursor-pointer font-medium text-[var(--brand)] hover:underline"
                                     >
-                                      {u.is_org_admin ? "撤销管理员" : "设为管理员"}
+                                      {u.is_tenant_admin ? "撤销管理员" : "设为管理员"}
                                     </button>
                                   )}
                                   {isLocked && (

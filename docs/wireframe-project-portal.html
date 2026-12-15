@@ -743,7 +743,7 @@
     <div class="wf-bar-group">
       <span style="color:#94a3b8;">预览角色：</span>
       <button class="wf-btn role-btn active" data-role="cra">CRA · 林清</button>
-      <button class="wf-btn role-btn" data-role="admin">机构管理员 · 沈默</button>
+      <button class="wf-btn role-btn" data-role="admin">租户管理员 · 沈默</button>
       <button class="wf-btn role-btn" data-role="auditor">独立审计员 · 顾衡</button>
     </div>
   </div>
@@ -773,7 +773,7 @@
         <span style="font-size:13px; font-weight:600; color:var(--ink-secondary);">入组审核 Portal</span>
       </a>
       <div style="display:flex; align-items:center; gap:10px; font-size:12px; color:var(--ink-secondary);">
-        <span>租户：<strong style="color:var(--ink-primary);">华东儿科临床研究联盟</strong></span>
+        <span>租户：<strong style="color:var(--ink-primary);">星海临床研发服务（上海）有限公司</strong></span>
         <a href="wireframe-app-launcher.html" class="btn btn-secondary" style="height:28px; font-size:12px;">切换应用</a>
       </div>
     </header>
@@ -871,7 +871,7 @@
 
         <div class="note-box" style="margin-top: 18px;">
           <strong>字段状态说明（合成数据，零 PHI）：</strong>
-          「项目名称」「方案编号」「租户」对应现有 <code>studies.name</code>、<code>studies.code</code>、<code>organizations.name</code>；
+          「项目名称」「方案编号」「租户」对应现有 <code>studies.name</code>、<code>studies.code</code>、<code>tenants.name</code>；
           「申办方」「主要研究员」标为<strong>需新增字段</strong>（上图中未维护项以 <em>待维护（暂用占位）</em> 示意）；
           「PROD / UAT」下拉仅作 IA 交互示意，具体隔离策略待主人拍板。
         </div>
@@ -1053,7 +1053,7 @@
         name: "儿科恶性肿瘤预防与治疗急性高尿酸血症 III 期多中心研究",
         protocolVersion: "V2.1（已发布）",
         sponsor: "华东儿科生物制药有限公司",
-        tenant: "华东儿科临床研究联盟",
+        tenant: "星海临床研发服务（上海）有限公司",
         piLead: "张明远 主任医师",
         piSite02: "李文博 主任医师（Site 02）",
         sitesAll: "3 个中心（Site 01 / 02 / 03）",
@@ -1072,7 +1072,7 @@
         name: "儿童急性淋巴细胞白血病巩固期入组筛选多中心研究",
         protocolVersion: "V1.0（验证中）",
         sponsor: "康润医药研发中心",
-        tenant: "华东儿科临床研究联盟",
+        tenant: "星海临床研发服务（上海）有限公司",
         piLead: "",
         piSite02: "",
         sitesAll: "2 个中心（Site 01 / 02）",
@@ -1091,7 +1091,7 @@
         name: "复发难治神经母细胞瘤二线靶向治疗入组质控项目",
         protocolVersion: "V3.0（已发布）",
         sponsor: "",
-        tenant: "华东儿科临床研究联盟",
+        tenant: "星海临床研发服务（上海）有限公司",
         piLead: "赵景明 教授",
         piSite02: "赵景明 教授",
         sitesAll: "5 个中心",
@@ -1113,7 +1113,7 @@
       },
       admin: {
         avatar: "沈", name: "沈默", email: "admin@huadong-ped.org",
-        role: "机构管理员", scope: "作用域：全机构全部项目", isAdmin: true, showAudit: true, readonly: false
+        role: "租户管理员", scope: "作用域：全租户全部项目", isAdmin: true, showAudit: true, readonly: false
       },
       auditor: {
         avatar: "顾", name: "顾衡", email: "auditor@huadong-ped.org",
@@ -1262,7 +1262,7 @@
                 <div class="meta-item-val">${sponsorHtml}</div>
               </div>
               <div>
-                <div class="meta-item-label">租户（organizations.name）</div>
+                <div class="meta-item-label">租户（tenants.name）</div>
                 <div class="meta-item-val">${s.tenant}</div>
               </div>
               <div>

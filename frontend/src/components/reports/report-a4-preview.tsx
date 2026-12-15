@@ -172,25 +172,6 @@ export function ReportA4Preview({ report }: { report: ApiReportPayload }) {
         </span>
       </section>
 
-      {(report.identity_discrepancies.length > 0 || report.queries.length > 0) && (
-        <section className="mt-4 rounded-[var(--radius-md)] border border-[var(--alert-border)] bg-[var(--alert-bg)] px-4 py-2.5 text-[12px] text-[var(--alert-ink)]">
-          <div className="font-bold">
-            源文档矛盾提示与未关闭质疑（
-            {report.identity_discrepancies.length + report.queries.length} 项）
-          </div>
-          {report.identity_discrepancies.map((d, i) => (
-            <div key={`d-${i}`} className="mt-1">
-              · {d.message}
-            </div>
-          ))}
-          {report.queries.map((q) => (
-            <div key={q.query_code} className="mt-1">
-              · <strong>{q.query_code}</strong>：{q.text}（{q.created_by_name}）
-            </div>
-          ))}
-        </section>
-      )}
-
       {report.missing_items.length > 0 && (
         <section className="mt-3 rounded-[var(--radius-md)] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-4 py-2.5 text-[12px] text-[var(--warn-ink)]">
           <div className="font-bold">缺项与待复核行动清单（{report.missing_items.length} 项）</div>

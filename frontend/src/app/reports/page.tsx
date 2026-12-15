@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 
 import { ReportA4Preview } from "@/components/reports/report-a4-preview";
@@ -17,13 +17,17 @@ import {
   type ApiReportPayload,
 } from "@/lib/api-reports";
 import { fetchAssessmentRunsApi, type ApiAssessmentRunSummary } from "@/lib/api-runs";
+import { buildStudyHref, recordRecentStudy } from "@/lib/portal-context";
 
 function ReportsCenterInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
+  const urlStudyId = searchParams.get("studyId") ?? "";
   const initialScreening = searchParams.get("case") ?? "";
 
   const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [unauthorizedStudy, setUnauthorizedStudy] = useState(false);
   const [studies, setStudies] = useState<ApiStudy[]>([]);
   const [selectedStudyId, setSelectedStudyId] = useState("");
   const [archives, setArchives] = useState<ApiReportArchiveItem[]>([]);
@@ -68,13 +72,43 @@ function ReportsCenterInner() {
       }
       setAuthenticated(true);
       setLoading(true);
+      setUnauthorizedStudy(false);
+      setErrorMsg(null);
       void (async () => {
         try {
           const list = await fetchStudiesApi();
           setStudies(list);
+
+          if (urlStudyId) {
+            const matched = list.find((s) => s.id === urlStudyId);
+            if (!matched) {
+              setUnauthorizedStudy(true);
+              setSelectedStudyId("");
+              setArchives([]);
+              setSelectedCaseId("");
+              setReport(null);
+              return;
+            }
+            setSelectedStudyId(matched.id);
+            recordRecentStudy(session.user.id, matched.id, "reports");
+            await loadArchiveForStudy(matched.id);
+            return;
+          }
+
           if (list[0]) {
             setSelectedStudyId(list[0].id);
+            recordRecentStudy(session.user.id, list[0].id, "reports");
+            router.replace(
+              buildStudyHref("/reports", list[0].id, {
+                case: initialScreening || undefined,
+              }),
+            );
             await loadArchiveForStudy(list[0].id);
+          } else {
+            setSelectedStudyId("");
+            setArchives([]);
+            setSelectedCaseId("");
+            setReport(null);
           }
         } catch (err) {
           setErrorMsg(err instanceof ApiError ? err.message : "加载报告列表失败");
@@ -86,7 +120,14 @@ function ReportsCenterInner() {
     load();
     window.addEventListener("cra-auth-changed", load);
     return () => window.removeEventListener("cra-auth-changed", load);
-  }, [loadArchiveForStudy]);
+  }, [initialScreening, loadArchiveForStudy, router, urlStudyId]);
+
+  const handleSwitchStudy = (nextStudyId: string) => {
+    if (!nextStudyId || nextStudyId === selectedStudyId) return;
+    setNotice(null);
+    setErrorMsg(null);
+    router.replace(buildStudyHref("/reports", nextStudyId));
+  };
 
   useEffect(() => {
     if (!selectedCaseId) {
@@ -150,29 +191,15 @@ function ReportsCenterInner() {
   return (
     <AppShell
       fullHeight
+      studyContext={{
+        studies,
+        activeStudyId: selectedStudyId,
+        onSelectStudy: handleSwitchStudy,
+        portalTab: "reports",
+      }}
       topBar={
         <>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h1 className="truncate text-[14px] font-bold text-[var(--ink-primary)] sm:text-[15px]">
-              评估报告
-            </h1>
-            {studies.length > 0 && (
-              <select
-                value={selectedStudyId}
-                onChange={(e) => {
-                  const sid = e.target.value;
-                  setSelectedStudyId(sid);
-                  void loadArchiveForStudy(sid);
-                }}
-                className="h-7 max-w-[165px] cursor-pointer truncate rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-[12px] font-medium text-[var(--ink-primary)] sm:max-w-[260px]"
-              >
-                {studies.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    [{s.code}] {s.name}
-                  </option>
-                ))}
-              </select>
-            )}
             {report && runs.length > 1 && (
               <select
                 value={selectedRunId}
@@ -249,6 +276,20 @@ function ReportsCenterInner() {
           <Link href="/login">
             <Button variant="primary" size="sm">
               前往登录
+            </Button>
+          </Link>
+        </div>
+      ) : unauthorizedStudy ? (
+        <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+          <div className="text-[15px] font-bold text-[var(--ink-primary)]">
+            无权查看指定试验项目的审核报表
+          </div>
+          <p className="max-w-md text-[12.5px] text-[var(--ink-secondary)]">
+            该项目不存在或已撤销您的访问授权，请返回项目 Portal 重新选择授权项目。
+          </p>
+          <Link href="/portal?tab=reports">
+            <Button variant="primary" size="sm">
+              ← 返回项目 Portal
             </Button>
           </Link>
         </div>
@@ -361,7 +402,7 @@ export default function ReportsPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex h-screen items-center justify-center text-[13px] text-[var(--ink-muted)]">
+        <div className="flex h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
           正在加载报告中心…
         </div>
       }

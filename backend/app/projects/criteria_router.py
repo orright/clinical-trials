@@ -7,14 +7,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import record_audit_event
-from app.auth.deps import AuthContext, ensure_study_access, get_auth_context
+from app.auth.deps import AuthContext, ensure_study_access, get_auth_context, require_tenant_admin
 from app.core.database import get_db
 from app.projects.models import (
     CriteriaVersion,
     CriteriaVersionStatus,
     Criterion,
     Study,
-    StudyRole,
 )
 from app.projects.schemas import (
     CriteriaBulkReplaceRequest,
@@ -28,8 +27,6 @@ from app.schemas.criteria import infer_evidence_policy as _infer_policy_enum
 from app.workflow_engine.models import AssessmentRun
 
 router = APIRouter(prefix="/studies", tags=["criteria"])
-
-_MANAGE_ROLES = {StudyRole.ADMIN, StudyRole.PM}
 
 
 def infer_evidence_policy(criterion_type: str, text: str) -> str:
@@ -51,7 +48,7 @@ async def persist_imported_criteria_version(
     _assert_unique_criterion_codes([item.code for item in bundle.all_criteria])
     now = datetime.now(UTC)
     version = CriteriaVersion(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         version_label=version_label.strip(),
         status=(
@@ -88,7 +85,7 @@ async def persist_imported_criteria_version(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -177,9 +174,8 @@ async def create_criteria_version(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CriteriaVersionOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可管理入排标准版本")
+    study = await ensure_study_access(db, auth, study_id)
 
     src_items: list[Criterion] = []
     if payload.clone_from_version_id is not None:
@@ -193,7 +189,7 @@ async def create_criteria_version(
         )
 
     version = CriteriaVersion(
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         version_label=payload.version_label.strip(),
         status=CriteriaVersionStatus.DRAFT.value,
@@ -226,7 +222,7 @@ async def create_criteria_version(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -251,9 +247,8 @@ async def import_criteria_json(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CriteriaVersionOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可管理入排标准版本")
+    study = await ensure_study_access(db, auth, study_id)
     try:
         bundle = parse_assessment_table_json(request.payload)
     except ValueError as exc:
@@ -291,9 +286,8 @@ async def replace_draft_criteria(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CriteriaVersionOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可管理入排标准版本")
+    study = await ensure_study_access(db, auth, study_id)
     _assert_unique_criterion_codes([item.code.strip() for item in payload.criteria])
 
     version = (
@@ -329,7 +323,7 @@ async def replace_draft_criteria(
 
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -353,9 +347,8 @@ async def publish_criteria_version(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CriteriaVersionOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可管理入排标准版本")
+    study = await ensure_study_access(db, auth, study_id)
     version = (
         await db.execute(
             select(CriteriaVersion)
@@ -382,7 +375,7 @@ async def publish_criteria_version(
     version.published_at = datetime.now(UTC)
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
@@ -406,9 +399,8 @@ async def delete_criteria_version(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可管理入排标准版本")
+    study = await ensure_study_access(db, auth, study_id)
     version = (
         await db.execute(
             select(CriteriaVersion)
@@ -450,7 +442,7 @@ async def delete_criteria_version(
     await db.execute(delete(CriteriaVersion).where(CriteriaVersion.id == version.id))
     await record_audit_event(
         db,
-        org_id=auth.org.id,
+        tenant_id=auth.tenant.id,
         study_id=study.id,
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,

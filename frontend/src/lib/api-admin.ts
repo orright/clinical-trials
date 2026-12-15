@@ -1,6 +1,6 @@
 import { apiFetch, type ApiSite, type ApiStudy } from "@/lib/api-client";
 
-export interface ApiOrgOverview {
+export interface ApiTenantOverview {
   id: string;
   code: string;
   name: string;
@@ -9,10 +9,10 @@ export interface ApiOrgOverview {
   study_count: number;
   site_count: number;
   case_count: number;
-  can_manage_org: boolean;
+  can_manage_tenant: boolean;
 }
 
-export interface ApiOrgDirectoryItem {
+export interface ApiTenantDirectoryItem {
   id: string;
   code: string;
   name: string;
@@ -31,11 +31,11 @@ export interface ApiStudyDeleteReceipt {
   purged_storage_objects: number;
 }
 
-export interface ApiOrgUser {
+export interface ApiTenantUser {
   id: string;
   email: string;
   full_name: string;
-  is_org_admin: boolean;
+  is_tenant_admin: boolean;
   is_active: boolean;
   locked_until: string | null;
   membership_count: number;
@@ -58,65 +58,65 @@ export interface ApiStudyMembership {
   site_name: string | null;
 }
 
-export async function fetchOrgOverviewApi(): Promise<ApiOrgOverview> {
-  return apiFetch<ApiOrgOverview>("/org");
+export async function fetchTenantOverviewApi(): Promise<ApiTenantOverview> {
+  return apiFetch<ApiTenantOverview>("/tenant");
 }
 
-export async function updateOrgProfileApi(name: string): Promise<ApiOrgOverview> {
-  return apiFetch<ApiOrgOverview>("/org", {
+export async function updateTenantProfileApi(name: string): Promise<ApiTenantOverview> {
+  return apiFetch<ApiTenantOverview>("/tenant", {
     method: "PATCH",
     body: JSON.stringify({ name }),
   });
 }
 
-export async function fetchOrgDirectoryApi(): Promise<ApiOrgDirectoryItem[]> {
-  return apiFetch<ApiOrgDirectoryItem[]>("/org/list");
+export async function fetchTenantDirectoryApi(): Promise<ApiTenantDirectoryItem[]> {
+  return apiFetch<ApiTenantDirectoryItem[]>("/tenant/list");
 }
 
-export async function createOrgApi(payload: {
+export async function createTenantApi(payload: {
   code: string;
   name: string;
   admin_email?: string;
   admin_full_name?: string;
   admin_password?: string;
-}): Promise<ApiOrgDirectoryItem> {
-  return apiFetch<ApiOrgDirectoryItem>("/org", {
+}): Promise<ApiTenantDirectoryItem> {
+  return apiFetch<ApiTenantDirectoryItem>("/tenant", {
     method: "POST",
     body: JSON.stringify(payload),
   });
 }
 
-export async function deleteOrgApi(orgId: string): Promise<void> {
-  await apiFetch<void>(`/org/${orgId}`, { method: "DELETE" });
+export async function deleteTenantApi(tenantId: string): Promise<void> {
+  await apiFetch<void>(`/tenant/${tenantId}`, { method: "DELETE" });
 }
 
-export async function fetchOrgUsersApi(): Promise<ApiOrgUser[]> {
-  return apiFetch<ApiOrgUser[]>("/org/users");
+export async function fetchTenantUsersApi(): Promise<ApiTenantUser[]> {
+  return apiFetch<ApiTenantUser[]>("/tenant/users");
 }
 
-export async function createOrgUserApi(payload: {
+export async function createTenantUserApi(payload: {
   email: string;
   full_name: string;
   password: string;
-  is_org_admin: boolean;
-}): Promise<ApiOrgUser> {
-  return apiFetch<ApiOrgUser>("/org/users", {
+  is_tenant_admin: boolean;
+}): Promise<ApiTenantUser> {
+  return apiFetch<ApiTenantUser>("/tenant/users", {
     method: "POST",
     body: JSON.stringify(payload),
   });
 }
 
-export async function updateOrgUserApi(
+export async function updateTenantUserApi(
   userId: string,
   payload: {
     full_name?: string;
     is_active?: boolean;
-    is_org_admin?: boolean;
+    is_tenant_admin?: boolean;
     unlock_account?: boolean;
     new_password?: string;
   },
-): Promise<ApiOrgUser> {
-  return apiFetch<ApiOrgUser>(`/org/users/${userId}`, {
+): Promise<ApiTenantUser> {
+  return apiFetch<ApiTenantUser>(`/tenant/users/${userId}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
@@ -125,6 +125,8 @@ export async function updateOrgUserApi(
 export async function createStudyApi(payload: {
   code: string;
   name: string;
+  sponsor_name?: string;
+  principal_investigator?: string;
   strict_pii_redaction: boolean;
 }): Promise<ApiStudy> {
   return apiFetch<ApiStudy>("/studies", {
@@ -135,7 +137,12 @@ export async function createStudyApi(payload: {
 
 export async function updateStudyApi(
   studyId: string,
-  payload: { name?: string; strict_pii_redaction?: boolean },
+  payload: {
+    name?: string;
+    sponsor_name?: string;
+    principal_investigator?: string;
+    strict_pii_redaction?: boolean;
+  },
 ): Promise<ApiStudy> {
   return apiFetch<ApiStudy>(`/studies/${studyId}`, {
     method: "PATCH",
@@ -151,7 +158,12 @@ export async function deleteStudyApi(studyId: string): Promise<ApiStudyDeleteRec
 
 export async function createSiteApi(
   studyId: string,
-  payload: { code: string; name: string; coordinator_name: string },
+  payload: {
+    code: string;
+    name: string;
+    coordinator_name: string;
+    principal_investigator?: string;
+  },
 ): Promise<ApiSite> {
   return apiFetch<ApiSite>(`/studies/${studyId}/sites`, {
     method: "POST",
@@ -162,7 +174,11 @@ export async function createSiteApi(
 export async function updateSiteApi(
   studyId: string,
   siteId: string,
-  payload: { name?: string; coordinator_name?: string },
+  payload: {
+    name?: string;
+    coordinator_name?: string;
+    principal_investigator?: string;
+  },
 ): Promise<ApiSite> {
   return apiFetch<ApiSite>(`/studies/${studyId}/sites/${siteId}`, {
     method: "PATCH",
