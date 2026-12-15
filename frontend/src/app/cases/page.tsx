@@ -311,20 +311,11 @@ function CasesDashboardInner() {
       topBar={
         <>
           <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
-            <span className="hidden truncate text-[14px] font-bold text-[var(--ink-primary)] xl:inline">
-              数据审核
-            </span>
             <span className="font-mono-num hidden rounded-[var(--radius-sm)] bg-[var(--brand-soft)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--brand)] sm:inline">
               {versionLabel}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Link
-              href={buildStudyHref("/studies", activeStudyId)}
-              className="hidden h-8 items-center whitespace-nowrap rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-toolbar)] lg:inline-flex"
-            >
-              项目标准
-            </Link>
             <Button
               variant="primary"
               size="sm"

@@ -155,17 +155,11 @@ function AuditPageInner() {
       topBar={
         <>
           <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
-            <h1 className="hidden truncate text-[14px] font-bold text-[var(--ink-primary)] xl:inline">
-              只追加审计日志与隐私合规
-            </h1>
             <span className="hidden rounded-[var(--radius-sm)] bg-[var(--pass-bg)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--pass-ink)] sm:inline">
               只追加不可篡改
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <span className="hidden text-[12px] text-[var(--ink-secondary)] lg:inline">
-              文档解析与推理均经零留存合规通道
-            </span>
             <Button
               variant="secondary"
               size="sm"

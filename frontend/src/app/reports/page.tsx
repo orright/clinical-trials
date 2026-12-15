@@ -200,9 +200,6 @@ function ReportsCenterInner() {
       topBar={
         <>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h1 className="hidden truncate text-[14px] font-bold text-[var(--ink-primary)] xl:inline">
-              审核报表
-            </h1>
             {report && runs.length > 1 && (
               <select
                 value={selectedRunId}

@@ -208,11 +208,6 @@ export default function TenantManagementPage() {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Link href="/studies" className="hidden sm:inline-block">
-              <Button variant="secondary" size="sm">
-                前往项目管理 →
-              </Button>
-            </Link>
             {tenant?.can_manage_tenant && (
               <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
                 <span className="hidden sm:inline">+ 新增成员账号</span>

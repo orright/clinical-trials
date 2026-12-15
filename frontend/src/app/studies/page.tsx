@@ -179,18 +179,11 @@ function StudiesManagementInner() {
       topBar={
         <>
           <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
-            <h1 className="hidden truncate text-[14px] font-bold text-[var(--ink-primary)] xl:inline">
+            <h1 className="hidden truncate text-[13.5px] font-semibold text-[var(--ink-secondary)] xl:inline">
               项目与标准配置
             </h1>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {isTenantAdmin && (
-              <Link href="/tenant" className="hidden sm:inline-block">
-                <Button variant="secondary" size="sm">
-                  租户与账号管理
-                </Button>
-              </Link>
-            )}
             {isTenantAdmin && (
               <Button variant="primary" size="sm" onClick={() => setCreateOpen((v) => !v)}>
                 {createOpen ? (

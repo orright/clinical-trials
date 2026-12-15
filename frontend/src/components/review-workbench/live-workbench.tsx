@@ -334,9 +334,6 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
             <span className="font-mono-num truncate text-[14px] font-bold text-[var(--ink-primary)]">
               {caseDetail.screening_id}
             </span>
-            <span className="hidden truncate text-[12.5px] text-[var(--ink-muted)] lg:inline">
-              受试者入组审核工作台
-            </span>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-1.5 sm:shrink-0 sm:flex-nowrap sm:gap-2">
             <input
