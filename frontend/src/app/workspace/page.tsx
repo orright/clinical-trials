@@ -270,7 +270,7 @@ export default function WorkspacePage() {
               title="项目与标准配置"
               subtitle="Studies & Immutable Criteria Versions · /studies"
               description="创建与维护试验项目元数据（方案编号、申办方、主要研究员）、参研中心、四级成员授权以及不可变版本化入排标准（支持 JSON 导入与发布锁定）。"
-              scopeTag="Admin / PM"
+              scopeTag="租户管理员专属"
               ctaLabel="进入配置 →"
               metrics={
                 <>
@@ -300,7 +300,7 @@ export default function WorkspacePage() {
                 租户治理与合规审计
               </h2>
               <span className="text-[12px] text-[var(--ink-muted)]">
-                仅向具备治理或审计作用域的角色开放
+                仅向租户管理员开放
               </span>
             </div>
 
@@ -340,13 +340,7 @@ export default function WorkspacePage() {
                   title="合规审计中心"
                   subtitle="Append-Only Audit Trail · /audit"
                   description="检索不可篡改的操作审计追踪（建档、解析、人工改判、报告导出、权限变更），核查零留存脱敏通道状态并支持按项目筛选与 CSV 导出。"
-                  scopeTag={
-                    user.is_tenant_admin
-                      ? "只追加 · 全租户"
-                      : readOnlyAuditor
-                        ? "只读审计"
-                        : "授权项目审计"
-                  }
+                  scopeTag="租户管理员 · 全租户"
                   ctaLabel="查看日志 →"
                   metrics={
                     <>

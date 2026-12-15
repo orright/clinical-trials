@@ -333,11 +333,15 @@ async def test_portal_study_metadata_pi_resolution_and_site_scoped_stats() -> No
         assert len(s2_logs) >= 1
         assert all(row["study_id"] == s2_id for row in s2_logs)
 
-        # Site 02 CRA cannot query unauthorized Study 2 audit logs via study_id
-        cra2_s2_logs = (
-            await client.get(f"/api/v1/audit/logs?study_id={s2_id}", headers=cra2_h)
-        ).json()
-        assert cra2_s2_logs == []
+        # Non-admin (Site 02 CRA) is blocked from audit logs & CSV export (403)
+        cra2_s2_logs_resp = await client.get(
+            f"/api/v1/audit/logs?study_id={s2_id}", headers=cra2_h
+        )
+        assert cra2_s2_logs_resp.status_code == 403
+        cra2_csv_resp = await client.get(
+            f"/api/v1/audit/logs/export.csv?study_id={s2_id}", headers=cra2_h
+        )
+        assert cra2_csv_resp.status_code == 403
 
         # CSV export respects study_id
         csv_res = await client.get(f"/api/v1/audit/logs/export.csv?study_id={s2_id}", headers=adm_h)

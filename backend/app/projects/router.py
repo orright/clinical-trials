@@ -11,6 +11,7 @@ from app.auth.deps import (
     ensure_site_access,
     ensure_study_access,
     get_auth_context,
+    require_tenant_admin,
 )
 from app.cases.document_helpers import evict_preview_cache_prefix
 from app.cases.models import CaseWorkflowStatus, ScreeningCase
@@ -21,7 +22,6 @@ from app.ingestion.storage import get_storage_service
 from app.projects.models import (
     Site,
     Study,
-    StudyRole,
 )
 from app.projects.portal_stats import build_studies_out
 from app.projects.schemas import (
@@ -35,8 +35,6 @@ from app.projects.schemas import (
 )
 
 router = APIRouter(prefix="/studies", tags=["studies"])
-
-_MANAGE_ROLES = {StudyRole.ADMIN, StudyRole.PM}
 
 
 async def _load_study_out(db: AsyncSession, auth: AuthContext, study: Study) -> StudyOut:
@@ -66,11 +64,7 @@ async def create_study(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> StudyOut:
-    if not auth.user.is_tenant_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅租户管理员可创建试验项目",
-        )
+    require_tenant_admin(auth, "仅租户管理员可创建试验项目")
 
     study = Study(
         tenant_id=auth.tenant.id,
@@ -123,9 +117,8 @@ async def update_study(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> StudyOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可修改试验项目配置")
+    study = await ensure_study_access(db, auth, study_id)
     changes: list[str] = []
     if payload.name is not None and payload.name.strip() != study.name:
         study.name = payload.name.strip()
@@ -170,11 +163,7 @@ async def delete_study(
     db: AsyncSession = Depends(get_db),
 ) -> StudyDeleteReceiptOut:
     """Permanently delete a study and purge all associated cases, storage objects, and versions."""
-    if not auth.user.is_tenant_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅租户管理员可删除试验项目",
-        )
+    require_tenant_admin(auth, "仅租户管理员可删除试验项目")
 
     study = (
         await db.execute(
@@ -247,9 +236,8 @@ async def create_site(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> SiteOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可新增研究中心")
+    study = await ensure_study_access(db, auth, study_id)
     site = Site(
         tenant_id=auth.tenant.id,
         study_id=study.id,
@@ -299,9 +287,8 @@ async def update_site(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> SiteOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可修改研究中心信息")
+    study = await ensure_study_access(db, auth, study_id)
     site = await db.get(Site, site_id)
     if site is None or site.study_id != study.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="研究中心不存在")

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 
+import { AdminOnlyNotice } from "@/components/shell/admin-only-notice";
 import { AppShell } from "@/components/shell/app-shell";
 import { StudyCriteriaPanel } from "@/components/studies/study-criteria-panel";
 import { StudyDeleteModal } from "@/components/studies/study-delete-modal";
@@ -93,6 +94,17 @@ function StudiesManagementInner() {
         return;
       }
       setIsTenantAdmin(session.user.is_tenant_admin);
+      if (!session.user.is_tenant_admin) {
+        setStudies([]);
+        setSelectedStudyId("");
+        setVersions([]);
+        setMemberships([]);
+        setTenantUsers([]);
+        setCanManageStudy(false);
+        setUnauthorizedStudy(false);
+        setLoading(false);
+        return;
+      }
       if (urlCreateFlag && session.user.is_tenant_admin) {
         setCreateOpen(true);
       }
@@ -170,12 +182,16 @@ function StudiesManagementInner() {
   return (
     <AppShell
       fullHeight
-      studyContext={{
-        studies,
-        activeStudyId: selectedStudyId,
-        onSelectStudy: handleSelectStudyById,
-        portalTab: "review",
-      }}
+      studyContext={
+        isTenantAdmin
+          ? {
+              studies,
+              activeStudyId: selectedStudyId,
+              onSelectStudy: handleSelectStudyById,
+              portalTab: "review",
+            }
+          : undefined
+      }
       topBar={
         <>
           <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
@@ -204,6 +220,8 @@ function StudiesManagementInner() {
         <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
           正在加载试验项目列表…
         </div>
+      ) : !isTenantAdmin ? (
+        <AdminOnlyNotice moduleName="项目与标准配置" />
       ) : unauthorizedStudy ? (
         <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
           <div className="text-[15px] font-bold text-[var(--ink-primary)]">

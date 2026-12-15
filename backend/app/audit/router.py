@@ -10,7 +10,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.models import AuditLog
-from app.auth.deps import AuthContext, get_auth_context
+from app.auth.deps import AuthContext, get_auth_context, require_tenant_admin
 from app.core.database import get_db
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -104,6 +104,7 @@ async def list_audit_logs(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[AuditLogOut]:
+    require_tenant_admin(auth, "仅租户管理员可查阅合规审计日志")
     rows = await _query_scoped_logs(
         db, auth, keyword=keyword, role=role, study_id=study_id, limit=limit
     )
@@ -132,6 +133,7 @@ async def export_audit_logs_csv(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
+    require_tenant_admin(auth, "仅租户管理员可导出合规审计日志")
     rows = await _query_scoped_logs(
         db, auth, keyword=keyword, role=role, study_id=study_id, limit=500
     )

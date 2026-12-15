@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { AdminOnlyNotice } from "@/components/shell/admin-only-notice";
 import { AppShell } from "@/components/shell/app-shell";
 import { TenantDirectoryPanel } from "@/components/tenant/tenant-directory-panel";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ import { ApiError, getAuthSession } from "@/lib/api-client";
 
 export default function TenantManagementPage() {
   const [loading, setLoading] = useState(true);
+  const [isTenantAdmin, setIsTenantAdmin] = useState(false);
   const [tenant, setTenant] = useState<ApiTenantOverview | null>(null);
   const [tenantDirectory, setTenantDirectory] = useState<ApiTenantDirectoryItem[]>([]);
   const [users, setUsers] = useState<ApiTenantUser[]>([]);
@@ -45,10 +47,20 @@ export default function TenantManagementPage() {
   const loadData = useCallback(async () => {
     const session = getAuthSession();
     if (!session) {
+      setIsTenantAdmin(false);
       setLoading(false);
       return;
     }
     setCurrentUserId(session.user.id);
+    setIsTenantAdmin(session.user.is_tenant_admin);
+    if (!session.user.is_tenant_admin) {
+      setTenant(null);
+      setTenantDirectory([]);
+      setUsers([]);
+      setCanListUsers(false);
+      setLoading(false);
+      return;
+    }
     try {
       const overview = await fetchTenantOverviewApi();
       setTenant(overview);
@@ -222,6 +234,8 @@ export default function TenantManagementPage() {
         <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
           正在加载租户数据…
         </div>
+      ) : !isTenantAdmin ? (
+        <AdminOnlyNotice moduleName="租户与账号管理" />
       ) : (
         <div className="h-full overflow-y-auto bg-[var(--bg-canvas)] p-3.5 md:p-6">
           <div className="mx-auto max-w-[1120px] space-y-5">

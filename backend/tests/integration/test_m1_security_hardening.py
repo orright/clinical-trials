@@ -65,11 +65,13 @@ async def _login(client: AsyncClient, email: str, password: str) -> str:
 async def test_p0_1_cross_study_audit_log_isolation_and_like_escaping() -> None:
     pw = "SyntheticSec!2026"
     tenant_id, _, admin_email = await _setup_tenant_admin("auditiso", pw)
+    _, _, other_admin_email = await _setup_tenant_admin("auditother", pw)
     pm_a_id, pm_a_email = await _add_member(tenant_id, "pma", pw)
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         admin_tok = await _login(client, admin_email, pw)
+        other_admin_tok = await _login(client, other_admin_email, pw)
 
         study_a = (
             await client.post(
@@ -96,15 +98,35 @@ async def test_p0_1_cross_study_audit_log_isolation_and_like_escaping() -> None:
 
         pm_a_tok = await _login(client, pm_a_email, pw)
 
-        # Study A PM MUST see Study A logs, MUST NOT see Study B logs
-        logs_resp = await client.get(
+        # Non-tenant-admin (including study-wide PM) MUST be denied audit logs & export (403)
+        pm_logs_resp = await client.get(
             "/api/v1/audit/logs", headers={"Authorization": f"Bearer {pm_a_tok}"}
         )
-        assert logs_resp.status_code == 200
-        targets = {row["target_label"] for row in logs_resp.json()}
+        assert pm_logs_resp.status_code == 403
+        pm_csv_resp = await client.get(
+            "/api/v1/audit/logs/export.csv", headers={"Authorization": f"Bearer {pm_a_tok}"}
+        )
+        assert pm_csv_resp.status_code == 403
+
+        # Tenant admin sees own tenant logs filtered by study_id; cross-tenant admin sees none
+        study_a_logs = await client.get(
+            "/api/v1/audit/logs",
+            params={"study_id": study_a["id"]},
+            headers={"Authorization": f"Bearer {admin_tok}"},
+        )
+        assert study_a_logs.status_code == 200
+        targets = {row["target_label"] for row in study_a_logs.json()}
         assert study_a["code"] in targets
         assert study_b["code"] not in targets
-        assert admin_email not in targets
+
+        other_logs = await client.get(
+            "/api/v1/audit/logs",
+            headers={"Authorization": f"Bearer {other_admin_tok}"},
+        )
+        assert other_logs.status_code == 200
+        other_targets = {row["target_label"] for row in other_logs.json()}
+        assert study_a["code"] not in other_targets
+        assert study_b["code"] not in other_targets
 
         # ILIKE wildcard escaping: searching literal "%" must NOT return unrelated logs
         pct_resp = await client.get(

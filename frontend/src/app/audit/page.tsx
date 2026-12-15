@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 
+import { AdminOnlyNotice } from "@/components/shell/admin-only-notice";
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
 import { DownloadIcon } from "@/components/ui/icons";
@@ -42,6 +43,7 @@ function AuditPageInner() {
   const searchParams = useSearchParams();
   const urlStudyId = searchParams.get("studyId") ?? "";
 
+  const [isTenantAdmin, setIsTenantAdmin] = useState(false);
   const [studies, setStudies] = useState<ApiStudy[]>([]);
   const [studiesLoaded, setStudiesLoaded] = useState(false);
   const [keyword, setKeyword] = useState("");
@@ -56,11 +58,23 @@ function AuditPageInner() {
       const session = getAuthSession();
       if (!session) {
         if (active) {
+          setIsTenantAdmin(false);
           setStudies([]);
           setStudiesLoaded(true);
         }
         return;
       }
+      if (!session.user.is_tenant_admin) {
+        if (active) {
+          setIsTenantAdmin(false);
+          setStudies([]);
+          setLogs([]);
+          setLoading(false);
+          setStudiesLoaded(true);
+        }
+        return;
+      }
+      if (active) setIsTenantAdmin(true);
       try {
         const list = await fetchStudiesApi();
         if (active) setStudies(list);
@@ -85,7 +99,7 @@ function AuditPageInner() {
   const loadRemote = useCallback(
     async (kw: string, role: string, studyId: string) => {
       const session = getAuthSession();
-      if (!session) {
+      if (!session || !session.user.is_tenant_admin) {
         setLogs([]);
         setLoading(false);
         return;
@@ -144,37 +158,51 @@ function AuditPageInner() {
   return (
     <AppShell
       fullHeight
-      studyContext={{
-        studies,
-        activeStudyId: urlStudyId,
-        onSelectStudy: handleSelectStudy,
-        portalTab: "review",
-        allowAllStudies: true,
-        allStudiesLabel: "全部授权项目",
-      }}
+      studyContext={
+        isTenantAdmin
+          ? {
+              studies,
+              activeStudyId: urlStudyId,
+              onSelectStudy: handleSelectStudy,
+              portalTab: "review",
+              allowAllStudies: true,
+              allStudiesLabel: "全部授权项目",
+            }
+          : undefined
+      }
       topBar={
         <>
           <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
-            <span className="hidden rounded-[var(--radius-sm)] bg-[var(--pass-bg)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--pass-ink)] sm:inline">
-              只追加不可篡改
-            </span>
+            {isTenantAdmin && (
+              <span className="hidden rounded-[var(--radius-sm)] bg-[var(--pass-bg)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--pass-ink)] sm:inline">
+                只追加不可篡改
+              </span>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={unauthorizedStudy}
-              onClick={() => void handleExportCsv()}
-            >
-              <DownloadIcon />
-              <span className="hidden sm:inline">导出审计 CSV</span>
-              <span className="sm:hidden">导出 CSV</span>
-            </Button>
+            {isTenantAdmin && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={unauthorizedStudy}
+                onClick={() => void handleExportCsv()}
+              >
+                <DownloadIcon />
+                <span className="hidden sm:inline">导出审计 CSV</span>
+                <span className="sm:hidden">导出 CSV</span>
+              </Button>
+            )}
           </div>
         </>
       }
     >
-      {unauthorizedStudy ? (
+      {!studiesLoaded ? (
+        <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
+          正在核验访问权限…
+        </div>
+      ) : !isTenantAdmin ? (
+        <AdminOnlyNotice moduleName="合规审计中心" />
+      ) : unauthorizedStudy ? (
         <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
           <div className="text-[15px] font-bold text-[var(--ink-primary)]">
             无权查看指定试验项目的审计日志

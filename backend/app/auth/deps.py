@@ -99,6 +99,18 @@ async def get_auth_context(
     return AuthContext(user=user, tenant=tenant, memberships=memberships)
 
 
+def require_tenant_admin(
+    auth: AuthContext,
+    detail: str = "仅租户管理员可执行此操作",
+) -> None:
+    """Enforce tenant-admin-only access for governance, audit, and study configuration APIs."""
+    if not auth.user.is_tenant_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=detail,
+        )
+
+
 async def ensure_study_access(
     db: AsyncSession,
     auth: AuthContext,

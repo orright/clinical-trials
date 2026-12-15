@@ -185,13 +185,24 @@ async def test_tenant_and_project_management_crud_and_security_guards() -> None:
         assert cra_grant.status_code == 201
         cra_membership_id = cra_grant.json()["id"]
 
-        # PM can list org directory & study memberships, but CANNOT create org users or revoke PII
+        # Non-admin (even study-wide PM) ONLY has enrollment screening access:
+        # tenant admin, audit, membership management, and study/site/criteria writes MUST be 403.
         pm_tok = (
             await client.post("/api/v1/auth/login", json={"email": pm_email, "password": password})
         ).json()["access_token"]
         pm_h = {"Authorization": f"Bearer {pm_tok}"}
 
-        assert (await client.get("/api/v1/tenant/users", headers=pm_h)).status_code == 200
+        # Read-only Portal / study metadata still works for enrollment screening
+        assert (await client.get("/api/v1/studies", headers=pm_h)).status_code == 200
+        assert (await client.get(f"/api/v1/studies/{study_id}", headers=pm_h)).status_code == 200
+
+        # Governance, audit, tenant, and study configuration endpoints are strictly admin-only (403)
+        assert (await client.get("/api/v1/tenant", headers=pm_h)).status_code == 403
+        assert (
+            await client.patch("/api/v1/tenant", headers=pm_h, json={"name": "越权改名"})
+        ).status_code == 403
+        assert (await client.get("/api/v1/tenant/list", headers=pm_h)).status_code == 403
+        assert (await client.get("/api/v1/tenant/users", headers=pm_h)).status_code == 403
         assert (
             await client.post(
                 "/api/v1/tenant/users",
@@ -199,15 +210,52 @@ async def test_tenant_and_project_management_crud_and_security_guards() -> None:
                 json={"email": f"x-{suffix}@a.b", "full_name": "X", "password": password},
             )
         ).status_code == 403
-        mem_list = await client.get(f"/api/v1/studies/{study_id}/memberships", headers=pm_h)
-        assert mem_list.status_code == 200
-        assert len(mem_list.json()) == 2
+        assert (
+            await client.get(f"/api/v1/studies/{study_id}/memberships", headers=pm_h)
+        ).status_code == 403
+        assert (
+            await client.post(
+                f"/api/v1/studies/{study_id}/memberships",
+                headers=pm_h,
+                json={"user_id": cra_id, "site_id": site_id, "role": "cra"},
+            )
+        ).status_code == 403
         assert (
             await client.delete(
                 f"/api/v1/studies/{study_id}/memberships/{cra_membership_id}",
                 headers=pm_h,
             )
         ).status_code == 403
+        assert (
+            await client.patch(
+                f"/api/v1/studies/{study_id}",
+                headers=pm_h,
+                json={"name": "非管理员越权改项目"},
+            )
+        ).status_code == 403
+        assert (
+            await client.post(
+                f"/api/v1/studies/{study_id}/sites",
+                headers=pm_h,
+                json={"code": "S99", "name": "越权中心"},
+            )
+        ).status_code == 403
+        assert (
+            await client.patch(
+                f"/api/v1/studies/{study_id}/sites/{site_id}",
+                headers=pm_h,
+                json={"name": "越权改中心"},
+            )
+        ).status_code == 403
+        assert (
+            await client.post(
+                f"/api/v1/studies/{study_id}/criteria-versions",
+                headers=pm_h,
+                json={"version_label": "V-PM-DENY"},
+            )
+        ).status_code == 403
+        assert (await client.get("/api/v1/audit/logs", headers=pm_h)).status_code == 403
+        assert (await client.get("/api/v1/audit/logs/export.csv", headers=pm_h)).status_code == 403
 
         # Org Admin CAN revoke membership cleanly
         rev = await client.delete(

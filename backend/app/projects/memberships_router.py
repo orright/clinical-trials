@@ -6,15 +6,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import record_audit_event
-from app.auth.deps import AuthContext, ensure_study_access, get_auth_context
+from app.auth.deps import AuthContext, ensure_study_access, get_auth_context, require_tenant_admin
 from app.auth.models import User
 from app.core.database import get_db
 from app.projects.models import Site, StudyMembership, StudyRole
 from app.projects.schemas import MembershipCreate, MembershipDetailOut, MembershipGrantOut
 
 router = APIRouter(prefix="/studies/{study_id}/memberships", tags=["study-memberships"])
-
-_MANAGE_ROLES = {StudyRole.ADMIN, StudyRole.PM}
 
 
 @router.get("", response_model=list[MembershipDetailOut])
@@ -23,9 +21,8 @@ async def list_study_memberships(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[MembershipDetailOut]:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可查阅项目成员权限")
+    study = await ensure_study_access(db, auth, study_id)
     rows = list(
         (
             await db.execute(
@@ -80,9 +77,8 @@ async def grant_membership(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> MembershipGrantOut:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可分配项目成员权限")
+    study = await ensure_study_access(db, auth, study_id)
 
     if payload.role == StudyRole.AUDITOR and payload.unredacted_pii_view:
         raise HTTPException(
@@ -197,9 +193,8 @@ async def revoke_membership(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    study = await ensure_study_access(
-        db, auth, study_id, allowed_roles=_MANAGE_ROLES, require_study_wide=True
-    )
+    require_tenant_admin(auth, "仅租户管理员可撤销项目成员权限")
+    study = await ensure_study_access(db, auth, study_id)
     membership = await db.get(StudyMembership, membership_id)
     if membership is None or membership.study_id != study.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="成员权限记录不存在")

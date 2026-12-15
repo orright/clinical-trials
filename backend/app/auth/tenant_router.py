@@ -8,12 +8,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import record_audit_event
-from app.auth.deps import AuthContext, get_auth_context
+from app.auth.deps import AuthContext, get_auth_context, require_tenant_admin
 from app.auth.models import RefreshToken, Tenant, User
 from app.auth.security import hash_password
 from app.cases.models import CaseWorkflowStatus, ScreeningCase
 from app.core.database import get_db
-from app.projects.models import Site, Study, StudyMembership, StudyRole
+from app.projects.models import Site, Study, StudyMembership
 
 router = APIRouter(prefix="/tenant", tags=["tenant"])
 
@@ -68,28 +68,12 @@ class TenantUserUpdateRequest(BaseModel):
     new_password: str | None = Field(default=None, min_length=8, max_length=128)
 
 
-def _require_tenant_admin(auth: AuthContext) -> None:
-    if not auth.user.is_tenant_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅租户管理员可执行此操作",
-        )
-
-
-def _can_read_tenant_directory(auth: AuthContext) -> bool:
-    if auth.user.is_tenant_admin:
-        return True
-    return any(
-        m.site_id is None and m.role in {StudyRole.ADMIN.value, StudyRole.PM.value}
-        for m in auth.memberships
-    )
-
-
 @router.get("", response_model=TenantOverviewOut)
 async def get_tenant_overview(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> TenantOverviewOut:
+    require_tenant_admin(auth, "仅租户管理员可查阅租户管理概览")
     tenant = await db.get(Tenant, auth.tenant.id)
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="所属租户不存在")
@@ -138,7 +122,7 @@ async def update_tenant_profile(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> TenantOverviewOut:
-    _require_tenant_admin(auth)
+    require_tenant_admin(auth)
     tenant = await db.get(Tenant, auth.tenant.id)
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="所属租户不存在")
@@ -165,11 +149,7 @@ async def list_tenant_users(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[TenantUserOut]:
-    if not _can_read_tenant_directory(auth):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅租户管理员或项目管理员可查阅租户成员目录",
-        )
+    require_tenant_admin(auth, "仅租户管理员可查阅租户成员目录")
 
     users = list(
         (
@@ -210,7 +190,7 @@ async def create_tenant_user(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> TenantUserOut:
-    _require_tenant_admin(auth)
+    require_tenant_admin(auth)
     normalized_email = payload.email.strip().lower()
     if "@" not in normalized_email:
         raise HTTPException(
@@ -268,7 +248,7 @@ async def update_tenant_user(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> TenantUserOut:
-    _require_tenant_admin(auth)
+    require_tenant_admin(auth)
     target = await db.get(User, user_id)
     if target is None or target.tenant_id != auth.tenant.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="租户成员不存在")

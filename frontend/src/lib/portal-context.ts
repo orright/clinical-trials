@@ -16,10 +16,7 @@ export interface ResolvedRecentStudy {
 }
 
 export function canManageStudies(user: ApiUserProfile): boolean {
-  if (user.is_tenant_admin) return true;
-  return user.memberships.some(
-    (m) => (m.role === "admin" || m.role === "pm") && m.site_id === null,
-  );
+  return user.is_tenant_admin;
 }
 
 export function canManageTenant(user: ApiUserProfile): boolean {
@@ -27,10 +24,7 @@ export function canManageTenant(user: ApiUserProfile): boolean {
 }
 
 export function canViewAudit(user: ApiUserProfile): boolean {
-  if (user.is_tenant_admin) return true;
-  return user.memberships.some(
-    (m) => m.role === "admin" || m.role === "pm" || m.role === "auditor",
-  );
+  return user.is_tenant_admin;
 }
 
 export function isReadOnlyAuditor(user: ApiUserProfile): boolean {
