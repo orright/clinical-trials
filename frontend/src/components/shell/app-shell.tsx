@@ -5,66 +5,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { BrandIcon } from "@/components/ui/brand-logo";
-import {
-  ArrowLeftIcon,
-  AuditIcon,
-  LogoutIcon,
-  PortalIcon,
-  ReportIcon,
-  ReviewIcon,
-  SettingsIcon,
-  StudyIcon,
-} from "@/components/ui/icons";
-import { logoutApi, type ApiStudy, type ApiUserProfile } from "@/lib/api-client";
-import {
-  buildStudyHref,
-  canManageStudies,
-  canManageTenant,
-  canViewAudit,
-} from "@/lib/portal-context";
+import { ArrowLeftIcon, LogoutIcon, SettingsIcon } from "@/components/ui/icons";
+import { logoutApi, type ApiStudy } from "@/lib/api-client";
+import { canManageTenant } from "@/lib/portal-context";
 import { useAuthGuard } from "@/lib/use-auth-guard";
-
-interface NavItem {
-  href: string;
-  label: string;
-  matchPrefix: string;
-  icon: ReactNode;
-  carryStudyId?: boolean;
-  isVisible?: (user: ApiUserProfile) => boolean;
-}
-
-const TOP_NAV_ITEMS: NavItem[] = [
-  {
-    href: "/cases",
-    label: "复核",
-    matchPrefix: "/cases",
-    icon: <ReviewIcon width={15} height={15} />,
-    carryStudyId: true,
-  },
-  {
-    href: "/reports",
-    label: "报告",
-    matchPrefix: "/reports",
-    icon: <ReportIcon width={15} height={15} />,
-    carryStudyId: true,
-  },
-  {
-    href: "/studies",
-    label: "项目",
-    matchPrefix: "/studies",
-    icon: <StudyIcon width={15} height={15} />,
-    carryStudyId: true,
-    isVisible: canManageStudies,
-  },
-  {
-    href: "/audit",
-    label: "审计",
-    matchPrefix: "/audit",
-    icon: <AuditIcon width={15} height={15} />,
-    carryStudyId: true,
-    isVisible: canViewAudit,
-  },
-];
 
 export interface StudyContextConfig {
   studies: ApiStudy[];
@@ -126,41 +70,17 @@ export function AppShell({
     );
   }
 
-  const effectiveStudyId = studyContext?.activeStudyId || railStudyId || "";
   const avatarChar = user.full_name.slice(0, 1) || "U";
   const avatarTitle = `${user.full_name} · ${user.role_label}（${user.tenant_name}）`;
   const isTenantPage = pathname === "/tenant" || pathname.startsWith("/tenant/");
   const showTenantSettings = canManageTenant(user);
   const portalHref = studyContext?.portalTab === "reports" ? "/portal?tab=reports" : "/portal";
 
-  const visibleNavItems = TOP_NAV_ITEMS.filter((item) => !item.isVisible || item.isVisible(user));
-  const mobileNavItems: NavItem[] = [
-    {
-      href: "/portal",
-      label: "Portal",
-      matchPrefix: "/portal",
-      icon: <PortalIcon width={18} height={18} />,
-    },
-    ...visibleNavItems,
-  ];
-
   const handleLogout = async () => {
     setUserMenuOpen(false);
     await logoutApi();
     router.replace("/login");
   };
-
-  const resolveNavHref = (item: NavItem): string => {
-    if (item.carryStudyId && effectiveStudyId) {
-      return buildStudyHref(item.href, effectiveStudyId);
-    }
-    return item.href;
-  };
-
-  const isNavActive = (item: NavItem): boolean =>
-    pathname === item.href ||
-    pathname.startsWith(`${item.matchPrefix}/`) ||
-    (item.href === "/cases" && pathname === "/");
 
   return (
     <div
@@ -199,7 +119,7 @@ export function AppShell({
                     aria-label="切换当前试验项目"
                     value={studyContext.activeStudyId}
                     onChange={(e) => studyContext.onSelectStudy(e.target.value)}
-                    className="font-mono-num h-[30px] max-w-[155px] cursor-pointer truncate rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[12px] font-semibold text-[var(--ink-primary)] outline-none transition-colors hover:border-[var(--brand)] focus:border-[var(--brand)] sm:max-w-[205px] xl:max-w-[245px]"
+                    className="font-mono-num h-[30px] max-w-[165px] cursor-pointer truncate rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[12px] font-semibold text-[var(--ink-primary)] outline-none transition-colors hover:border-[var(--brand)] focus:border-[var(--brand)] sm:max-w-[240px] xl:max-w-[300px]"
                   >
                     {studyContext.allowAllStudies && (
                       <option value="">{studyContext.allStudiesLabel ?? "全部授权项目"}</option>
@@ -232,40 +152,12 @@ export function AppShell({
           )}
         </div>
 
-        {/* Center: Compact Role-Filtered Horizontal Navigation Tabs (md+) */}
-        <nav
-          aria-label="主导航"
-          className="hidden h-[52px] shrink-0 items-center gap-0.5 border-l border-[var(--border)] pl-2 md:flex"
-        >
-          {visibleNavItems.map((item) => {
-            const active = isNavActive(item);
-            return (
-              <Link
-                key={item.href}
-                href={resolveNavHref(item)}
-                aria-current={active ? "page" : undefined}
-                className={`relative inline-flex h-[52px] shrink-0 items-center gap-1.5 px-2.5 text-[12.5px] whitespace-nowrap transition-colors duration-[var(--dur-fast)] ${
-                  active
-                    ? "font-semibold text-[var(--brand)]"
-                    : "font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-toolbar)]/75 hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <span className="hidden lg:inline-flex">{item.icon}</span>
-                <span>{item.label}</span>
-                {active && (
-                  <span className="absolute right-2 bottom-0 left-2 h-[2px] rounded-t bg-[var(--brand)]" />
-                )}
-              </Link>
-            );
-          })}
-        </nav>
-
         {/* Page-Specific Action Slot */}
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 border-l border-[var(--border-subtle)] pl-2 md:flex-nowrap md:gap-2.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 border-l border-[var(--border-subtle)] pl-2.5 md:flex-nowrap md:gap-3">
           {topBar}
         </div>
 
-        {/* Right: System Status + Tenant Settings (Role-Gated) + User Avatar/Logout Menu */}
+        {/* Right: System Status + Tenant Settings (Admin-Only) + User Avatar/Logout Menu */}
         <div className="flex shrink-0 items-center gap-1.5 border-l border-[var(--border)] pl-2.5">
           <div
             title="系统运行正常 · 云端零留存脱敏通道已就绪"
@@ -385,32 +277,6 @@ export function AppShell({
       <main className={fullHeight ? "min-h-0 flex-1 overflow-hidden" : "min-h-0 flex-1"}>
         {children}
       </main>
-
-      {/* Mobile Bottom Tab Navigation (< md) */}
-      <nav
-        aria-label="移动端主导航"
-        className="safe-pb flex shrink-0 border-t border-[var(--border)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] md:hidden"
-      >
-        {mobileNavItems.map((item) => {
-          const active = isNavActive(item);
-          return (
-            <Link
-              key={item.href}
-              href={resolveNavHref(item)}
-              aria-current={active ? "page" : undefined}
-              className={`relative flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] transition-colors ${
-                active ? "font-semibold text-[var(--brand)]" : "text-[var(--ink-muted)]"
-              }`}
-            >
-              {active && (
-                <span className="absolute top-0 right-4 left-4 h-[2.5px] rounded-b bg-[var(--brand)]" />
-              )}
-              {item.icon}
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
-      </nav>
     </div>
   );
 }
