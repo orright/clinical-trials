@@ -13,6 +13,7 @@ from app.projects.models import (
     CriteriaVersion,
     CriteriaVersionStatus,
     Criterion,
+    Study,
     StudyRole,
 )
 from app.projects.schemas import (
@@ -22,19 +23,83 @@ from app.projects.schemas import (
     CriteriaVersionOut,
     CriterionItemOut,
 )
-from app.schemas.criteria import EvidencePolicy, parse_assessment_table_json
+from app.schemas.criteria import ImportedCriteriaBundle, parse_assessment_table_json
+from app.schemas.criteria import infer_evidence_policy as _infer_policy_enum
 from app.workflow_engine.models import AssessmentRun
 
 router = APIRouter(prefix="/studies", tags=["criteria"])
 
 _MANAGE_ROLES = {StudyRole.ADMIN, StudyRole.PM}
-_PENDING_PI_HINTS = ("过敏", "临床试验", "饮食", "哮喘", "研究者认为")
 
 
 def infer_evidence_policy(criterion_type: str, text: str) -> str:
-    if criterion_type == "exclusion" and any(hint in text for hint in _PENDING_PI_HINTS):
-        return EvidencePolicy.NEGATIVE_IF_UNMENTIONED_PENDING_PI.value
-    return EvidencePolicy.MUST_HAVE_OBJECTIVE_RECORD.value
+    return _infer_policy_enum(criterion_type, text).value
+
+
+async def persist_imported_criteria_version(
+    db: AsyncSession,
+    *,
+    auth: AuthContext,
+    study: Study,
+    version_label: str,
+    bundle: ImportedCriteriaBundle,
+    auto_publish: bool,
+    action_code: str,
+    action_label: str,
+    detail: str,
+) -> CriteriaVersionOut:
+    _assert_unique_criterion_codes([item.code for item in bundle.all_criteria])
+    now = datetime.now(UTC)
+    version = CriteriaVersion(
+        org_id=auth.org.id,
+        study_id=study.id,
+        version_label=version_label.strip(),
+        status=(
+            CriteriaVersionStatus.PUBLISHED.value
+            if auto_publish
+            else CriteriaVersionStatus.DRAFT.value
+        ),
+        created_by=auth.user.id,
+        published_at=now if auto_publish else None,
+    )
+    db.add(version)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该标准版本号已存在",
+        ) from exc
+
+    for item in bundle.all_criteria:
+        db.add(
+            Criterion(
+                version_id=version.id,
+                code=item.code,
+                criterion_type=item.criterion_type.value,
+                sort_order=item.sort_order,
+                text=item.text,
+                evidence_policy=infer_evidence_policy(item.criterion_type.value, item.text),
+                metadata_jsonb=dict(item.metadata),
+            )
+        )
+    await db.flush()
+
+    await record_audit_event(
+        db,
+        org_id=auth.org.id,
+        study_id=study.id,
+        actor_user_id=auth.user.id,
+        actor_name=auth.user.full_name,
+        actor_role=auth.primary_role_label(),
+        action_code=action_code,
+        action_label=action_label,
+        target_label=f"{study.code} · {version.version_label}",
+        detail=detail,
+    )
+    await db.commit()
+    return await load_version_out(db, version)
 
 
 def _assert_unique_criterion_codes(codes: list[str]) -> None:
@@ -196,64 +261,23 @@ async def import_criteria_json(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
-    _assert_unique_criterion_codes([item.code for item in bundle.all_criteria])
 
-    now = datetime.now(UTC)
-    version = CriteriaVersion(
-        org_id=auth.org.id,
-        study_id=study.id,
-        version_label=request.version_label.strip(),
-        status=(
-            CriteriaVersionStatus.PUBLISHED.value
-            if request.auto_publish
-            else CriteriaVersionStatus.DRAFT.value
-        ),
-        created_by=auth.user.id,
-        published_at=now if request.auto_publish else None,
-    )
-    db.add(version)
-    try:
-        await db.flush()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="该标准版本号已存在",
-        ) from exc
-
-    for item in bundle.all_criteria:
-        db.add(
-            Criterion(
-                version_id=version.id,
-                code=item.code,
-                criterion_type=item.criterion_type.value,
-                sort_order=item.sort_order,
-                text=item.text,
-                evidence_policy=infer_evidence_policy(item.criterion_type.value, item.text),
-                metadata_jsonb=dict(item.metadata),
-            )
-        )
-    await db.flush()
-
-    await record_audit_event(
+    return await persist_imported_criteria_version(
         db,
-        org_id=auth.org.id,
-        study_id=study.id,
-        actor_user_id=auth.user.id,
-        actor_name=auth.user.full_name,
-        actor_role=auth.primary_role_label(),
+        auth=auth,
+        study=study,
+        version_label=request.version_label,
+        bundle=bundle,
+        auto_publish=request.auto_publish,
         action_code=(
             "CRITERIA_VERSION_PUBLISHED" if request.auto_publish else "CRITERIA_JSON_IMPORTED"
         ),
         action_label="导入并发布入排标准" if request.auto_publish else "导入入排评估表 JSON",
-        target_label=f"{study.code} · {version.version_label}",
         detail=(
             f"成功导入 {len(bundle.inclusion_criteria)} 条入选标准与 "
             f"{len(bundle.exclusion_criteria)} 条排除标准"
         ),
     )
-    await db.commit()
-    return await load_version_out(db, version)
 
 
 @router.put(

@@ -47,11 +47,22 @@ IMPACT_LABELS_ZH: dict[EligibilityImpact, str] = {
 }
 
 _TRAILING_JUNK_RE = re.compile(r"[\s\\]+$")
+_PENDING_PI_HINTS = ("过敏", "临床试验", "饮食", "哮喘", "研究者认为")
 
 
 def clean_criterion_text(raw: str) -> str:
     """Trim whitespace and stray trailing backslashes observed in source assessment JSON."""
     return _TRAILING_JUNK_RE.sub("", raw.strip())
+
+
+def infer_evidence_policy(criterion_type: CriterionType | str, text: str) -> EvidencePolicy:
+    """Infer default evidence policy for a criterion based on type and clinical history hints."""
+    ctype = (
+        criterion_type.value if isinstance(criterion_type, CriterionType) else str(criterion_type)
+    )
+    if ctype == CriterionType.EXCLUSION.value and any(hint in text for hint in _PENDING_PI_HINTS):
+        return EvidencePolicy.NEGATIVE_IF_UNMENTIONED_PENDING_PI
+    return EvidencePolicy.MUST_HAVE_OBJECTIVE_RECORD
 
 
 class CriterionDefinition(BaseModel):
@@ -92,16 +103,20 @@ def parse_assessment_table_json(payload: dict[str, Any]) -> ImportedCriteriaBund
             raw_text = item.get("评估内容")
             if not isinstance(raw_text, str) or not clean_criterion_text(raw_text):
                 raise ValueError(f"{prefix}-{raw_seq} 缺少有效的 '评估内容'")
+            metadata: dict[str, Any] = {
+                "source_seq": raw_seq,
+                "template_result_options": item.get("审核结果"),
+            }
+            raw_note = item.get("备注") or item.get("核查说明")
+            if isinstance(raw_note, str) and clean_criterion_text(raw_note):
+                metadata["note"] = clean_criterion_text(raw_note)
             result.append(
                 CriterionDefinition(
                     code=f"{prefix}-{raw_seq}",
                     criterion_type=criterion_type,
                     sort_order=idx,
                     text=clean_criterion_text(raw_text),
-                    metadata={
-                        "source_seq": raw_seq,
-                        "template_result_options": item.get("审核结果"),
-                    },
+                    metadata=metadata,
                 )
             )
         return result

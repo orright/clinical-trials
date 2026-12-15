@@ -63,6 +63,37 @@ export interface ApiCriteriaVersion {
   criteria: ApiCriterion[];
 }
 
+export interface ApiDocxParseSummary {
+  inclusion_count: number;
+  exclusion_count: number;
+  total_count: number;
+  table_count: number;
+  skipped_rows: number;
+  warning_count: number;
+}
+
+export interface ApiParsedCriterionPreview {
+  code: string;
+  criterion_type: "inclusion" | "exclusion";
+  sort_order: number;
+  text: string;
+  evidence_policy: string;
+  note: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface ApiCriteriaDocxParseResult {
+  filename: string;
+  detected_version_label: string | null;
+  version_source: "body" | "header" | "filename" | "footer" | null;
+  form_title: string | null;
+  document_meta: Record<string, string>;
+  summary: ApiDocxParseSummary;
+  warnings: string[];
+  criteria: ApiParsedCriterionPreview[];
+  payload: Record<string, unknown>;
+}
+
 export interface ApiAuditLog {
   id: string;
   event_code: string;
@@ -265,6 +296,40 @@ export async function importCriteriaJsonApi(
         payload,
         auto_publish: autoPublish,
       }),
+    },
+  );
+}
+
+export async function parseCriteriaDocxApi(
+  studyId: string,
+  file: File,
+): Promise<ApiCriteriaDocxParseResult> {
+  const form = new FormData();
+  form.append("file", file);
+  return apiFetch<ApiCriteriaDocxParseResult>(
+    `/studies/${studyId}/criteria-versions/parse-docx`,
+    {
+      method: "POST",
+      body: form,
+    },
+  );
+}
+
+export async function importCriteriaDocxApi(
+  studyId: string,
+  file: File,
+  versionLabel: string,
+  autoPublish = false,
+): Promise<ApiCriteriaVersion> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("version_label", versionLabel);
+  form.append("auto_publish", autoPublish ? "true" : "false");
+  return apiFetch<ApiCriteriaVersion>(
+    `/studies/${studyId}/criteria-versions/import-docx`,
+    {
+      method: "POST",
+      body: form,
     },
   );
 }
