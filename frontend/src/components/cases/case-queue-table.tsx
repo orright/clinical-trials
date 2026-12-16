@@ -4,7 +4,12 @@ import Link from "next/link";
 
 import { TrashIcon } from "@/components/ui/icons";
 import { ProgressDot } from "@/components/ui/progress-dot";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { CaseWorkflowState } from "@/components/ui/status-badge";
+import {
+  CaseQueueMobileSkeleton,
+  CaseQueueTableSkeleton,
+} from "@/components/ui/workbench-loading";
 
 export interface QueueRowItem {
   backendId?: string;
@@ -63,11 +68,9 @@ export function CaseQueueTable({
       {/* Mobile Card List (< md) */}
       <div className="divide-y divide-[var(--border-subtle)] md:hidden">
         {loading ? (
-          <div className="px-4 py-10 text-center text-[13px] text-[var(--ink-muted)]">
-            正在加载授权中心受试者列表…
-          </div>
+          <CaseQueueMobileSkeleton rows={4} />
         ) : visibleCases.length === 0 ? (
-          <div className="px-4 py-10 text-center text-[13px] text-[var(--ink-muted)]">
+          <div className="cra-content-enter px-4 py-10 text-center text-[13px] text-[var(--ink-muted)]">
             当前筛选条件下暂无受试者记录
           </div>
         ) : (
@@ -76,7 +79,7 @@ export function CaseQueueTable({
             const isParsing = (item.parsingDocuments ?? 0) > 0;
             const pct = Math.max(8, Math.min(99, item.parseProgress?.progress ?? 12));
             return (
-              <div key={item.backendId ?? item.caseId} className="space-y-2.5 p-3.5">
+              <div key={item.backendId ?? item.caseId} className="cra-content-enter space-y-2.5 p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -180,13 +183,9 @@ export function CaseQueueTable({
         </thead>
         <tbody className="tabular-num divide-y divide-[var(--border-subtle)] text-[13px]">
           {loading ? (
-            <tr>
-              <td colSpan={8} className="px-4 py-12 text-center text-[13px] text-[var(--ink-muted)]">
-                正在加载授权中心受试者列表…
-              </td>
-            </tr>
+            <CaseQueueTableSkeleton rows={6} />
           ) : visibleCases.length === 0 ? (
-            <tr>
+            <tr className="cra-content-enter">
               <td colSpan={8} className="px-4 py-12 text-center text-[13px] text-[var(--ink-muted)]">
                 当前筛选条件下暂无受试者记录
               </td>
@@ -198,7 +197,7 @@ export function CaseQueueTable({
               return (
                 <tr
                   key={item.backendId ?? item.caseId}
-                  className="transition-colors hover:bg-[var(--bg-toolbar)]/75"
+                  className="cra-content-enter transition-colors hover:bg-[var(--bg-toolbar)]/75"
                 >
                   {/* Subject ID clickable cobalt link (eCollect style) */}
                   <td className="whitespace-nowrap px-4 py-3">
@@ -332,10 +331,14 @@ export function CaseQueueTable({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--bg-toolbar)] px-4 py-2 text-[11.5px] text-[var(--ink-muted)] md:text-[12px]">
-        <span>
-          共 {visibleCases.length} / {totalCount} 例受试者
-          {liveMode ? "（已接入实时后端与腾讯云 COS）" : "（离线演示模式）"}
-        </span>
+        {loading ? (
+          <Skeleton tone="subtle" className="h-3.5 w-44" />
+        ) : (
+          <span>
+            共 {visibleCases.length} / {totalCount} 例受试者
+            {liveMode ? "（已接入实时后端与腾讯云 COS）" : "（离线演示模式）"}
+          </span>
+        )}
         <span>仅显示受试者筛选号，严禁展示患者真实姓名</span>
       </div>
     </div>

@@ -7,6 +7,11 @@ import { useEffect, useState } from "react";
 import { LiveCaseWorkbench } from "@/components/review-workbench/live-workbench";
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
+import { TopProgressBar } from "@/components/ui/skeleton";
+import {
+  CaseWorkbenchBodySkeleton,
+  CaseWorkbenchTopBarSkeleton,
+} from "@/components/ui/workbench-loading";
 import type { ApiCaseDetail } from "@/lib/api-cases";
 import { ApiError, getAuthSession } from "@/lib/api-client";
 import { fetchCaseByScreeningIdApi } from "@/lib/api-runs";
@@ -55,10 +60,11 @@ export default function CaseReviewWorkbenchPage() {
 
   if (loading) {
     return (
-      <AppShell fullHeight topBar={<span className="text-[14px] font-bold">加载案例工作台…</span>}>
-        <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
-          正在读取受试者 {caseId} 的解析文档与审核轮次…
-        </div>
+      <AppShell fullHeight topBar={<CaseWorkbenchTopBarSkeleton caseId={caseId} />}>
+        <TopProgressBar fixed />
+        <CaseWorkbenchBodySkeleton
+          label={`正在读取受试者 ${caseId} 的解析文档与审核轮次…`}
+        />
       </AppShell>
     );
   }

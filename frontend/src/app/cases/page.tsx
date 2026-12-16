@@ -16,7 +16,9 @@ import {
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
 import { UploadIcon } from "@/components/ui/icons";
+import { Skeleton, TopProgressBar } from "@/components/ui/skeleton";
 import type { CaseWorkflowState } from "@/components/ui/status-badge";
+import { CasesPageSkeleton } from "@/components/ui/workbench-loading";
 import {
   createScreeningCaseApi,
   fetchStudyCasesApi,
@@ -350,6 +352,7 @@ function CasesDashboardInner() {
         </div>
       ) : (
         <div className="flex h-full flex-col overflow-hidden">
+          {loading && <TopProgressBar fixed />}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-[12px] text-[var(--ink-secondary)] md:px-5">
             <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
               <label className="inline-flex items-center gap-1">
@@ -394,9 +397,13 @@ function CasesDashboardInner() {
                   <h1 className="text-[15px] font-bold text-[var(--ink-primary)] sm:text-[16px]">
                     受试者
                   </h1>
-                  <span className="font-mono-num rounded-[var(--radius-sm)] bg-[var(--bg-surface)] px-2 py-0.5 text-[12px] text-[var(--ink-muted)]">
-                    共 {allRows.length} 例
-                  </span>
+                  {loading ? (
+                    <Skeleton tone="subtle" className="h-5 w-14" />
+                  ) : (
+                    <span className="font-mono-num rounded-[var(--radius-sm)] bg-[var(--bg-surface)] px-2 py-0.5 text-[12px] text-[var(--ink-muted)]">
+                      共 {allRows.length} 例
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex w-full flex-wrap items-center gap-2.5 text-[12px] text-[var(--ink-secondary)] sm:w-auto sm:gap-3">
@@ -515,13 +522,7 @@ function CasesDashboardInner() {
 
 export default function CasesDashboardPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
-          正在加载受试者队列…
-        </div>
-      }
-    >
+    <Suspense fallback={<CasesPageSkeleton />}>
       <CasesDashboardInner />
     </Suspense>
   );

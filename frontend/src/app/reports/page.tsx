@@ -8,6 +8,12 @@ import { ReportA4Preview } from "@/components/reports/report-a4-preview";
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
 import { DownloadIcon } from "@/components/ui/icons";
+import { TopProgressBar } from "@/components/ui/skeleton";
+import {
+  ReportA4Skeleton,
+  ReportsBodySkeleton,
+  ReportsPageSkeleton,
+} from "@/components/ui/admin-loading";
 import { ApiError, fetchStudiesApi, getAuthSession, type ApiStudy } from "@/lib/api-client";
 import {
   downloadCaseReportApi,
@@ -266,10 +272,9 @@ function ReportsCenterInner() {
         </>
       }
     >
+      {(loading || loadingReport) && <TopProgressBar fixed />}
       {loading ? (
-        <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
-          正在加载授权评估报告列表…
-        </div>
+        <ReportsBodySkeleton />
       ) : !authenticated ? (
         <div className="flex h-full flex-col items-center justify-center gap-3 text-[13px] text-[var(--ink-secondary)]">
           <div>请先登录后查看和导出受试者入组审核评估报告</div>
@@ -367,11 +372,11 @@ function ReportsCenterInner() {
             )}
 
             {loadingReport ? (
-              <div className="py-16 text-center text-[13px] text-[var(--ink-muted)]">
-                正在加载评估报告快照…
-              </div>
+              <ReportA4Skeleton />
             ) : report ? (
-              <ReportA4Preview report={report} />
+              <div className="cra-content-enter">
+                <ReportA4Preview report={report} />
+              </div>
             ) : (
               <div className="mx-auto max-w-[600px] rounded-[var(--radius-lg)] border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-10 text-center">
                 <div className="text-[15px] font-bold text-[var(--ink-primary)]">
@@ -400,13 +405,7 @@ function ReportsCenterInner() {
 
 export default function ReportsPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
-          正在加载报告中心…
-        </div>
-      }
-    >
+    <Suspense fallback={<ReportsPageSkeleton />}>
       <ReportsCenterInner />
     </Suspense>
   );

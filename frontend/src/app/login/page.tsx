@@ -5,6 +5,7 @@ import { Suspense, useState, type FormEvent } from "react";
 
 import { LoginCoverSvg } from "@/components/login/login-cover-svg";
 import { BrandLogo } from "@/components/ui/brand-logo";
+import { LoginPageSkeleton } from "@/components/ui/page-loading";
 import { ApiError, loginApi } from "@/lib/api-client";
 
 type LoginTab = "email" | "quick";
@@ -306,13 +307,7 @@ function LoginPageInner() {
 
 export default function LoginPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[var(--bg-surface)] text-[13px] text-[var(--ink-muted)]">
-          正在加载登录页…
-        </div>
-      }
-    >
+    <Suspense fallback={<LoginPageSkeleton />}>
       <LoginPageInner />
     </Suspense>
   );

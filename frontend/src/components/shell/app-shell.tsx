@@ -4,8 +4,19 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import {
+  AuditPageSkeleton,
+  ReportsPageSkeleton,
+  StudiesPageSkeleton,
+  TenantPageSkeleton,
+} from "@/components/ui/admin-loading";
 import { BrandIcon } from "@/components/ui/brand-logo";
 import { ArrowLeftIcon, LogoutIcon, SettingsIcon } from "@/components/ui/icons";
+import { AuthBrandTransition } from "@/components/ui/page-loading";
+import {
+  CasesPageSkeleton,
+  CaseWorkbenchSkeleton,
+} from "@/components/ui/workbench-loading";
 import { logoutApi, type ApiStudy } from "@/lib/api-client";
 import { canManageTenant } from "@/lib/portal-context";
 import { useAuthGuard } from "@/lib/use-auth-guard";
@@ -63,11 +74,35 @@ export function AppShell({
   }, [userMenuOpen]);
 
   if (authState !== "authenticated" || !user) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
-        {authState === "checking" ? "正在核验登录态…" : "未登录，正在跳转至登录页…"}
-      </div>
-    );
+    if (authState !== "checking") {
+      return <AuthBrandTransition label="未登录，正在跳转至登录页…" />;
+    }
+    if (pathname === "/cases") {
+      return <CasesPageSkeleton label="正在核验登录态…" />;
+    }
+    if (pathname?.startsWith("/cases/")) {
+      const rawId = pathname.slice("/cases/".length);
+      let decodedId = rawId;
+      try {
+        decodedId = decodeURIComponent(rawId);
+      } catch {
+        decodedId = rawId;
+      }
+      return <CaseWorkbenchSkeleton caseId={decodedId} label="正在核验登录态…" />;
+    }
+    if (pathname?.startsWith("/reports")) {
+      return <ReportsPageSkeleton label="正在核验登录态…" />;
+    }
+    if (pathname?.startsWith("/studies")) {
+      return <StudiesPageSkeleton label="正在核验登录态…" />;
+    }
+    if (pathname?.startsWith("/tenant")) {
+      return <TenantPageSkeleton label="正在核验登录态…" />;
+    }
+    if (pathname?.startsWith("/audit")) {
+      return <AuditPageSkeleton label="正在核验登录态…" />;
+    }
+    return <AuthBrandTransition label="正在核验登录态…" />;
   }
 
   const avatarChar = user.full_name.slice(0, 1) || "U";

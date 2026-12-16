@@ -8,6 +8,7 @@ import {
 } from "@/components/studies/criteria-docx-preview";
 import { Button } from "@/components/ui/button";
 import { UploadIcon } from "@/components/ui/icons";
+import { InlineProgressTrack } from "@/components/ui/skeleton";
 import {
   ApiError,
   importCriteriaDocxApi,
@@ -265,6 +266,7 @@ export function CriteriaImportPanel({
                   <p className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
                     正在提取方案版本号、入选/排除标准条目及核查备注
                   </p>
+                  <InlineProgressTrack className="mt-3 w-full max-w-[260px]" />
                 </>
               ) : (
                 <>
