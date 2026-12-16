@@ -417,3 +417,65 @@ async def test_restore_filtered_page_vault_decrypt_failure_rolls_back(
             case_id=case_id,
         )
         assert "赵合成" in decrypted.values()
+
+
+async def test_force_requeue_generation_job_id_survives_old_worker_finish_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Old worker finish_job for parse:{doc_id} must NOT wipe a newly retried generation job."""
+    from arq.worker import create_worker
+
+    from app.worker import WorkerSettings
+
+    class _ProdSettings:
+        app_env = "production"
+        redis_url = get_settings().redis_url
+
+    monkeypatch.setattr(document_helpers, "get_settings", lambda: _ProdSettings())
+
+    pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+    doc_id = uuid.uuid4()
+    old_job_id = f"parse:{doc_id}"
+    retry_ts = datetime.now(UTC)
+    retry_job_id = f"parse:{doc_id}:{int(retry_ts.timestamp() * 1_000_000)}"
+    try:
+        # 1. Worker 1 has claimed old_job_id and holds arq:in-progress
+        await document_helpers.dispatch_parse(doc_id, BackgroundTasks(), sync=False)
+        await pool.set(f"arq:in-progress:{old_job_id}", b"1", ex=300)
+
+        # 2. User cancels + retries immediately with a new expected_updated_at generation
+        await document_helpers.dispatch_parse(
+            doc_id,
+            BackgroundTasks(),
+            sync=False,
+            force_requeue=True,
+            expected_updated_at=retry_ts,
+        )
+        assert await pool.exists(f"arq:job:{retry_job_id}") == 1
+        assert await pool.zscore("arq:queue", retry_job_id) is not None
+
+        # 3. Worker 1 exits and runs real ARQ Worker.finish_job on old_job_id
+        worker = create_worker(dict(WorkerSettings.__dict__), handle_signals=False, redis_pool=pool)
+        await worker.finish_job(
+            old_job_id,
+            finish=True,
+            result_data=b"skipped:parsing",
+            result_timeout_s=3600,
+            keep_result_forever=False,
+            incr_score=None,
+            keep_in_progress=None,
+        )
+
+        # 4. Retry generation job MUST remain intact in Redis & arq:queue for Worker 2
+        assert await pool.exists(f"arq:job:{retry_job_id}") == 1
+        assert await pool.zscore("arq:queue", retry_job_id) is not None
+    finally:
+        for jid in (old_job_id, retry_job_id):
+            await pool.delete(
+                f"arq:job:{jid}",
+                f"arq:result:{jid}",
+                f"arq:in-progress:{jid}",
+                f"arq:retry:{jid}",
+            )
+            await pool.zrem("arq:queue", jid)
+        await pool.aclose()

@@ -250,3 +250,142 @@ async def test_reaper_boundary_coalesce_deleting_skip_locked_and_custom_threshol
     async with AsyncSessionLocal() as db:
         reaped_exact = await db.get(AssessmentRun, exact_run_id)
         assert reaped_exact is not None and reaped_exact.status == "failed"
+
+
+async def test_reaper_savepoint_isolates_single_row_audit_failure_without_missing_greenlet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Savepoint rollback on row 1 must not trigger MissingGreenlet or abort row 2 in same batch."""
+    ctx1 = await setup_p1a_case()
+    case1_id = uuid.UUID(str(ctx1["case_id"]))
+    ctx2 = await setup_p1a_case()
+    case2_id = uuid.UUID(str(ctx2["case_id"]))
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        v1_1 = await client.post(
+            f"/api/v1/cases/{case1_id}/runs?sync=true",
+            headers={"Authorization": f"Bearer {ctx1['tokens']['cra']}"},  # type: ignore[index]
+            json={},
+        )
+        assert v1_1.status_code == 201
+        cv1_id = uuid.UUID(v1_1.json()["criteria_version_id"])
+
+        v1_2 = await client.post(
+            f"/api/v1/cases/{case2_id}/runs?sync=true",
+            headers={"Authorization": f"Bearer {ctx2['tokens']['cra']}"},  # type: ignore[index]
+            json={},
+        )
+        assert v1_2.status_code == 201
+        cv2_id = uuid.UUID(v1_2.json()["criteria_version_id"])
+
+    now = datetime.now(UTC)
+    doc1_id = uuid.uuid4()
+    doc2_id = uuid.uuid4()
+    run1_id = uuid.uuid4()
+    run2_id = uuid.uuid4()
+
+    async with AsyncSessionLocal() as db:
+        c1 = await db.get(ScreeningCase, case1_id)
+        c2 = await db.get(ScreeningCase, case2_id)
+        assert c1 is not None and c2 is not None
+        db.add_all(
+            [
+                CaseDocument(
+                    id=doc1_id,
+                    tenant_id=c1.tenant_id,
+                    study_id=c1.study_id,
+                    site_id=c1.site_id,
+                    case_id=c1.id,
+                    original_filename="fail_first.txt",
+                    mime_type="text/plain",
+                    detected_extension="txt",
+                    file_size_bytes=16,
+                    sha256_hash=uuid.uuid4().hex,
+                    quarantine_key=f"quarantine/{c1.tenant_id}/{c1.id}/{doc1_id}/u.txt",
+                    storage_key=f"cases/{c1.tenant_id}/{c1.id}/{doc1_id}/source.txt",
+                    parse_status=DocumentParseStatus.PARSING.value,
+                ),
+                CaseDocument(
+                    id=doc2_id,
+                    tenant_id=c2.tenant_id,
+                    study_id=c2.study_id,
+                    site_id=c2.site_id,
+                    case_id=c2.id,
+                    original_filename="succeed_second.txt",
+                    mime_type="text/plain",
+                    detected_extension="txt",
+                    file_size_bytes=16,
+                    sha256_hash=uuid.uuid4().hex,
+                    quarantine_key=f"quarantine/{c2.tenant_id}/{c2.id}/{doc2_id}/u.txt",
+                    storage_key=f"cases/{c2.tenant_id}/{c2.id}/{doc2_id}/source.txt",
+                    parse_status=DocumentParseStatus.PARSING.value,
+                ),
+                AssessmentRun(
+                    id=run1_id,
+                    tenant_id=c1.tenant_id,
+                    study_id=c1.study_id,
+                    site_id=c1.site_id,
+                    case_id=c1.id,
+                    run_number=2,
+                    criteria_version_id=cv1_id,
+                    criteria_version_label="V1.0",
+                    frozen_document_ids_jsonb=[str(ctx1["baseline_doc_id"])],
+                    status=AssessmentRunStatus.RUNNING.value,
+                    started_at=now - timedelta(minutes=45),
+                    created_at=now - timedelta(minutes=46),
+                ),
+                AssessmentRun(
+                    id=run2_id,
+                    tenant_id=c2.tenant_id,
+                    study_id=c2.study_id,
+                    site_id=c2.site_id,
+                    case_id=c2.id,
+                    run_number=2,
+                    criteria_version_id=cv2_id,
+                    criteria_version_label="V1.0",
+                    frozen_document_ids_jsonb=[str(ctx2["baseline_doc_id"])],
+                    status=AssessmentRunStatus.RUNNING.value,
+                    started_at=now - timedelta(minutes=40),
+                    created_at=now - timedelta(minutes=41),
+                ),
+            ]
+        )
+        await db.flush()
+        await db.execute(
+            update(CaseDocument)
+            .where(CaseDocument.id == doc1_id)
+            .values(updated_at=now - timedelta(minutes=45))
+        )
+        await db.execute(
+            update(CaseDocument)
+            .where(CaseDocument.id == doc2_id)
+            .values(updated_at=now - timedelta(minutes=40))
+        )
+        await db.commit()
+
+    orig_audit = worker_recovery.record_audit_event
+
+    async def _flaky_audit(*args: object, **kwargs: object) -> object:
+        extra = kwargs.get("extra")
+        if isinstance(extra, dict) and (
+            extra.get("document_id") == str(doc1_id) or extra.get("run_id") == str(run1_id)
+        ):
+            raise RuntimeError("simulated audit failure on first row")
+        return await orig_audit(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(worker_recovery, "record_audit_event", _flaky_audit)
+
+    summary = await reap_stale_tasks(now=now)
+    assert summary["reaped_documents"] >= 1
+    assert summary["reaped_runs"] >= 1
+
+    async with AsyncSessionLocal() as db:
+        d1 = await db.get(CaseDocument, doc1_id)
+        d2 = await db.get(CaseDocument, doc2_id)
+        r1 = await db.get(AssessmentRun, run1_id)
+        r2 = await db.get(AssessmentRun, run2_id)
+        assert d1 is not None and d1.parse_status == DocumentParseStatus.PARSING.value
+        assert d2 is not None and d2.parse_status == DocumentParseStatus.FAILED.value
+        assert r1 is not None and r1.status == AssessmentRunStatus.RUNNING.value
+        assert r2 is not None and r2.status == AssessmentRunStatus.FAILED.value

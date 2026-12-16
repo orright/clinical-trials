@@ -178,6 +178,18 @@ async def lock_case_document(
     return doc
 
 
+def build_parse_job_id(
+    doc_id: uuid.UUID,
+    *,
+    force_requeue: bool = False,
+    expected_updated_at: datetime | None = None,
+) -> str:
+    """Build deterministic ARQ job_id; retry generations isolate from old finish_job cleanup."""
+    if force_requeue and expected_updated_at is not None:
+        return f"parse:{doc_id}:{int(expected_updated_at.timestamp() * 1_000_000)}"
+    return f"parse:{doc_id}"
+
+
 async def dispatch_parse(
     doc_id: uuid.UUID,
     background_tasks: BackgroundTasks,
@@ -191,7 +203,11 @@ async def dispatch_parse(
         return
     settings = get_settings()
     if settings.app_env == "production":
-        job_id = f"parse:{doc_id}"
+        job_id = build_parse_job_id(
+            doc_id,
+            force_requeue=force_requeue,
+            expected_updated_at=expected_updated_at,
+        )
         pool: ArqRedis | None = None
         try:
             pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))

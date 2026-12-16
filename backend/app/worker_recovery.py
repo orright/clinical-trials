@@ -184,9 +184,12 @@ async def _reap_stale_documents(
         )
 
         for doc in stale_docs:
+            doc_id = doc.id
+            case_id = doc.case_id
+            reaped_entry: tuple[uuid.UUID, uuid.UUID, str] | None = None
             try:
                 async with db.begin_nested():
-                    case = await db.get(ScreeningCase, doc.case_id)
+                    case = await db.get(ScreeningCase, case_id)
                     if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
                         continue
                     prev_status = doc.parse_status
@@ -209,14 +212,16 @@ async def _reap_stale_documents(
                         target_label=f"{case.screening_id} · {doc.original_filename}",
                         detail=f"文档停留于 {prev_status} 状态超过阈值，已置为 failed（{msg}）",
                         extra={
-                            "document_id": str(doc.id),
-                            "case_id": str(doc.case_id),
+                            "document_id": str(doc_id),
+                            "case_id": str(case_id),
                             "previous_status": prev_status,
                         },
                     )
-                    reaped.append((doc.case_id, doc.id, msg))
+                    reaped_entry = (case_id, doc_id, msg)
+                if reaped_entry is not None:
+                    reaped.append(reaped_entry)
             except Exception:
-                logger.warning("Failed to reap stale document %s", doc.id, exc_info=True)
+                logger.warning("Failed to reap stale document %s", doc_id, exc_info=True)
 
         if reaped:
             await db.commit()
@@ -254,16 +259,19 @@ async def _reap_stale_runs(
         )
 
         for run in stale_runs:
+            run_id = run.id
+            case_id = run.case_id
+            reaped_entry: tuple[uuid.UUID, uuid.UUID] | None = None
             try:
                 async with db.begin_nested():
-                    case = await db.get(ScreeningCase, run.case_id)
+                    case = await db.get(ScreeningCase, case_id)
                     if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
                         continue
                     prev_status = run.status
                     run.status = AssessmentRunStatus.FAILED.value
                     run.error_message = REAPER_TIMEOUT_MESSAGE
                     run.completed_at = ref_now
-                    if case.active_run_id == run.id:
+                    if case.active_run_id == run_id:
                         case.active_run_id = None
                     await record_audit_event(
                         db,
@@ -281,14 +289,16 @@ async def _reap_stale_runs(
                             "已置为 failed 并释放活动 run 占位（可重新发起审核）"
                         ),
                         extra={
-                            "run_id": str(run.id),
-                            "case_id": str(run.case_id),
+                            "run_id": str(run_id),
+                            "case_id": str(case_id),
                             "previous_status": prev_status,
                         },
                     )
-                    reaped.append((run.case_id, run.id))
+                    reaped_entry = (case_id, run_id)
+                if reaped_entry is not None:
+                    reaped.append(reaped_entry)
             except Exception:
-                logger.warning("Failed to reap stale run %s", run.id, exc_info=True)
+                logger.warning("Failed to reap stale run %s", run_id, exc_info=True)
 
         if reaped:
             await db.commit()
