@@ -49,6 +49,7 @@ async def _load_authorized_report(
     if (
         case is None
         or case.tenant_id != auth.tenant.id
+        or case.deleted_at is not None
         or case.workflow_status == CaseWorkflowStatus.DELETING.value
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
@@ -139,6 +140,7 @@ async def list_study_report_archives(
         .where(
             ScreeningCase.study_id == study.id,
             ScreeningCase.tenant_id == auth.tenant.id,
+            ScreeningCase.deleted_at.is_(None),
             ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
         )
         .order_by(ScreeningCase.updated_at.desc())

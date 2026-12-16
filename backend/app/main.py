@@ -7,10 +7,12 @@ from app.auth.router import router as auth_router
 from app.auth.tenant_directory_router import directory_router as tenant_directory_router
 from app.auth.tenant_router import router as tenant_router
 from app.cases.documents_router import router as case_documents_router
+from app.cases.retention_router import router as cases_retention_router
 from app.cases.router import router as cases_router
 from app.core.config import get_settings
 from app.core.database import check_db_connection
 from app.core.redis_client import check_redis_connection
+from app.ingestion.reconcile_router import router as storage_reconcile_router
 from app.projects.criteria_docx_router import router as criteria_docx_router
 from app.projects.criteria_router import router as criteria_router
 from app.projects.memberships_router import router as memberships_router
@@ -46,7 +48,9 @@ def create_app() -> FastAPI:
     app.include_router(criteria_router, prefix=settings.api_prefix)
     app.include_router(criteria_docx_router, prefix=settings.api_prefix)
     app.include_router(cases_router, prefix=settings.api_prefix)
+    app.include_router(cases_retention_router, prefix=settings.api_prefix)
     app.include_router(case_documents_router, prefix=settings.api_prefix)
+    app.include_router(storage_reconcile_router, prefix=settings.api_prefix)
     app.include_router(workflow_router, prefix=settings.api_prefix)
     app.include_router(workflow_queries_router, prefix=settings.api_prefix)
     app.include_router(reports_router, prefix=settings.api_prefix)

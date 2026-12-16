@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.service import record_audit_event
 from app.cases.models import (
     CaseDocument,
     CaseWorkflowStatus,
@@ -12,6 +13,7 @@ from app.cases.models import (
     ScreeningCase,
 )
 from app.core.database import AsyncSessionLocal
+from app.ingestion.storage import StorageIntegrityError
 from app.projects.models import Study
 from app.worker_recovery import next_monotonic_utc
 
@@ -20,17 +22,25 @@ from app.worker_recovery import next_monotonic_utc
 class DocumentParseLease:
     case_id: uuid.UUID
     storage_key: str
+    expected_sha256: str | None
     detected_extension: str
     filename: str
+    screening_id: str
     strict_pii: bool
     lease_updated_at: datetime
 
 
 async def is_case_deleting(db: AsyncSession, case_id: uuid.UUID) -> bool:
-    status_val = (
-        await db.execute(select(ScreeningCase.workflow_status).where(ScreeningCase.id == case_id))
-    ).scalar_one_or_none()
-    return status_val is None or status_val == CaseWorkflowStatus.DELETING.value
+    row = (
+        await db.execute(
+            select(ScreeningCase.workflow_status, ScreeningCase.deleted_at).where(
+                ScreeningCase.id == case_id
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        return True
+    return row[0] == CaseWorkflowStatus.DELETING.value or row[1] is not None
 
 
 async def claim_document_for_parsing(
@@ -38,8 +48,27 @@ async def claim_document_for_parsing(
     *,
     expected_updated_at: datetime | None = None,
 ) -> tuple[str | None, DocumentParseLease | None]:
-    """Lock CaseDocument, verify parse_status=='parsing' (+ generation), and refresh updated_at."""
+    """Lock ScreeningCase then CaseDocument (global lock order), verify lease, refresh timestamp."""
     async with AsyncSessionLocal() as db:
+        doc_case_id = (
+            await db.execute(select(CaseDocument.case_id).where(CaseDocument.id == doc_id))
+        ).scalar_one_or_none()
+        if doc_case_id is None:
+            return "missing", None
+
+        # Lock parent ScreeningCase BEFORE child CaseDocument (matches DELETE /cases/{id})
+        case = (
+            await db.execute(
+                select(ScreeningCase).where(ScreeningCase.id == doc_case_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if (
+            case is None
+            or case.workflow_status == CaseWorkflowStatus.DELETING.value
+            or case.deleted_at is not None
+        ):
+            return "deleting", None
+
         doc = (
             await db.execute(
                 select(CaseDocument).where(CaseDocument.id == doc_id).with_for_update()
@@ -51,9 +80,7 @@ async def claim_document_for_parsing(
             return f"skipped:{doc.parse_status}", None
         if expected_updated_at is not None and doc.updated_at != expected_updated_at:
             return "skipped:stale_generation", None
-        case = await db.get(ScreeningCase, doc.case_id)
-        if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
-            return "deleting", None
+
         study = await db.get(Study, doc.study_id)
         strict_pii = study.strict_pii_redaction if study is not None else True
 
@@ -66,8 +93,10 @@ async def claim_document_for_parsing(
         return None, DocumentParseLease(
             case_id=doc.case_id,
             storage_key=doc.storage_key,
+            expected_sha256=doc.sha256_hash or None,
             detected_extension=doc.detected_extension,
             filename=doc.original_filename,
+            screening_id=case.screening_id,
             strict_pii=strict_pii,
             lease_updated_at=lease_updated_at,
         )
@@ -78,11 +107,24 @@ async def mark_document_failed_if_leased(
     case_id: uuid.UUID,
     lease_updated_at: datetime,
     err_text: str,
+    *,
+    integrity_exc: StorageIntegrityError | None = None,
+    screening_id: str = "",
 ) -> tuple[bool, str]:
-    """Transition doc to FAILED only if this worker's lease_updated_at is still active."""
+    """Transition doc to FAILED only if parent case is active and worker lease matches."""
     async with AsyncSessionLocal() as db:
-        if await is_case_deleting(db, case_id):
+        case = (
+            await db.execute(
+                select(ScreeningCase).where(ScreeningCase.id == case_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if (
+            case is None
+            or case.workflow_status == CaseWorkflowStatus.DELETING.value
+            or case.deleted_at is not None
+        ):
             return False, "deleting"
+
         doc = (
             await db.execute(
                 select(CaseDocument).where(CaseDocument.id == doc_id).with_for_update()
@@ -95,6 +137,23 @@ async def mark_document_failed_if_leased(
             or doc.updated_at != lease_updated_at
         ):
             return False, f"skipped:{doc.parse_status}"
+
+        if integrity_exc is not None:
+            label_screening = screening_id or case.screening_id
+            await record_audit_event(
+                db,
+                tenant_id=doc.tenant_id,
+                study_id=doc.study_id,
+                site_id=doc.site_id,
+                actor_user_id=doc.uploaded_by,
+                actor_name="系统解析引擎",
+                actor_role="自动摄取",
+                action_code="DOCUMENT_INTEGRITY_FAILED",
+                action_label="文档对象完整性校验失败",
+                target_label=f"{label_screening} · doc:{str(doc.id)[:8]}",
+                detail=f"阶段=ingestion_read，{err_text[:200]}",
+            )
+
         doc.parse_status = DocumentParseStatus.FAILED.value
         doc.error_message = err_text[:500]
         doc.updated_at = next_monotonic_utc(doc.updated_at)
@@ -107,10 +166,20 @@ async def mark_document_cancelled_if_leased(
     case_id: uuid.UUID,
     lease_updated_at: datetime,
 ) -> tuple[bool, str]:
-    """Transition doc to CANCELLED only if this worker's lease_updated_at is still active."""
+    """Transition doc to CANCELLED only if parent case is active and worker lease matches."""
     async with AsyncSessionLocal() as db:
-        if await is_case_deleting(db, case_id):
+        case = (
+            await db.execute(
+                select(ScreeningCase).where(ScreeningCase.id == case_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if (
+            case is None
+            or case.workflow_status == CaseWorkflowStatus.DELETING.value
+            or case.deleted_at is not None
+        ):
             return False, "deleting"
+
         doc = (
             await db.execute(
                 select(CaseDocument).where(CaseDocument.id == doc_id).with_for_update()
@@ -123,6 +192,7 @@ async def mark_document_cancelled_if_leased(
             or doc.updated_at != lease_updated_at
         ):
             return False, f"skipped:{doc.parse_status}"
+
         doc.parse_status = DocumentParseStatus.CANCELLED.value
         doc.updated_at = next_monotonic_utc(doc.updated_at)
         await db.commit()

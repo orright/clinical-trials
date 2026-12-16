@@ -2,11 +2,11 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,16 +27,17 @@ from app.cases.schemas import (
     CaseSummaryOut,
     DocumentOut,
 )
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.redis_client import get_redis
 from app.ingestion.events import (
-    cancel_case_key,
     mark_case_cancelled,
+    mark_document_cancelled,
     sse_channel,
     sse_log_key,
 )
-from app.ingestion.storage import get_storage_service
 from app.projects.models import Site, StudyRole
+from app.workflow_engine.models import AssessmentRun, AssessmentRunStatus
 
 router = APIRouter(tags=["cases"])
 
@@ -128,6 +129,7 @@ async def list_study_cases(
     stmt = select(ScreeningCase).where(
         ScreeningCase.tenant_id == auth.tenant.id,
         ScreeningCase.study_id == study.id,
+        ScreeningCase.deleted_at.is_(None),
         ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
     )
     authorized_sites = auth.authorized_site_ids(study.id)
@@ -208,6 +210,7 @@ async def resolve_case_by_screening_id(
             .where(
                 ScreeningCase.tenant_id == auth.tenant.id,
                 ScreeningCase.screening_id == screening_id.strip().upper(),
+                ScreeningCase.deleted_at.is_(None),
                 ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
             )
             .order_by(ScreeningCase.created_at.desc())
@@ -231,6 +234,7 @@ async def get_case_detail(
     if (
         case is None
         or case.tenant_id != auth.tenant.id
+        or case.deleted_at is not None
         or case.workflow_status == CaseWorkflowStatus.DELETING.value
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
@@ -246,7 +250,7 @@ async def purge_screening_case(
     auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CasePurgeReceiptOut:
-    """Two-phase physical purge: tombstone -> cancel workers -> wipe S3 & Redis -> delete DB."""
+    """Soft-delete a screening case with configurable retention; physical purge runs via cron."""
     case = (
         await db.execute(
             select(ScreeningCase)
@@ -254,32 +258,58 @@ async def purge_screening_case(
             .with_for_update()
         )
     ).scalar_one_or_none()
-    if case is None:
+    if (
+        case is None
+        or case.deleted_at is not None
+        or case.workflow_status == CaseWorkflowStatus.DELETING.value
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
 
     study, site = await ensure_site_access(
         db, auth, case.study_id, case.site_id, allowed_roles=_CASE_WRITE_ROLES
     )
     screening_id = case.screening_id
-    reason = payload.reason.strip() if payload and payload.reason else "授权成员发起两阶段彻底删除"
+    reason = payload.reason.strip() if payload and payload.reason else "授权成员发起软删除"
+    retention_days = get_settings().case_soft_delete_retention_days
+    now = datetime.now(UTC)
+    purge_after = now + timedelta(days=retention_days)
 
-    # Phase 1: Tombstone state + Redis cancellation fence (stops in-flight workers writing back)
-    case.workflow_status = CaseWorkflowStatus.DELETING.value
+    case.deleted_at = now
+    case.deleted_by = auth.user.id
+    case.delete_reason = reason
+    case.purge_after = purge_after
     case.version += 1
-    await db.commit()
-    await mark_case_cancelled(case_id)
 
-    # Phase 2: Physically wipe quarantine & verified S3 objects + Redis keys + DB rows
-    storage = get_storage_service()
-    purged_quarantine = await storage.delete_prefix(f"quarantine/{auth.tenant.id}/{case_id}/")
-    purged_verified = await storage.delete_prefix(f"cases/{auth.tenant.id}/{case_id}/")
-    evict_preview_cache_prefix(f"cases/{auth.tenant.id}/{case_id}/")
-    total_purged = purged_quarantine + purged_verified
+    # Synchronously cancel active child runs and in-flight parsing docs in the same transaction
+    # so restoring the case later cannot be deadlocked by uq_active_assessment_run or zombie docs.
+    await db.execute(
+        update(AssessmentRun)
+        .where(
+            AssessmentRun.case_id == case.id,
+            AssessmentRun.status.in_(
+                [AssessmentRunStatus.QUEUED.value, AssessmentRunStatus.RUNNING.value]
+            ),
+        )
+        .values(status=AssessmentRunStatus.CANCELLED.value, completed_at=now)
+    )
+    cancelled_doc_ids = list(
+        (
+            await db.execute(
+                update(CaseDocument)
+                .where(
+                    CaseDocument.case_id == case.id,
+                    CaseDocument.parse_status.in_(
+                        [DocumentParseStatus.VERIFYING.value, DocumentParseStatus.PARSING.value]
+                    ),
+                )
+                .values(parse_status=DocumentParseStatus.CANCELLED.value)
+                .returning(CaseDocument.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
-    redis = get_redis()
-    await redis.delete(sse_log_key(case_id), cancel_case_key(case_id))
-
-    await db.execute(delete(ScreeningCase).where(ScreeningCase.id == case_id))
     await record_audit_event(
         db,
         tenant_id=auth.tenant.id,
@@ -288,17 +318,35 @@ async def purge_screening_case(
         actor_user_id=auth.user.id,
         actor_name=auth.user.full_name,
         actor_role=auth.primary_role_label(),
-        action_code="CASE_PURGED",
-        action_label="两阶段彻底删除案例",
+        action_code="CASE_SOFT_DELETED",
+        action_label="软删除受试者案例",
         target_label=f"{site.code} · {screening_id}",
-        detail=f"{reason}（已清零对象存储 {total_purged} 个对象及加密脱敏映射，零 PHI 残留）",
+        detail=(
+            f"{reason}（已移入回收站，对象与数据保留 {retention_days} 天至 "
+            f"{purge_after.date().isoformat()}，到期后由后台任务物理清理）"
+        ),
+        extra={
+            "case_id": str(case_id),
+            "retention_days": retention_days,
+            "purge_after": purge_after.isoformat(),
+        },
     )
     await db.commit()
+
+    # Stop in-flight workers (per-doc + case-level fences) and invalidate process-local cache
+    await mark_case_cancelled(case_id)
+    for cancelled_doc_id in cancelled_doc_ids:
+        await mark_document_cancelled(case_id, cancelled_doc_id)
+    evict_preview_cache_prefix(f"cases/{auth.tenant.id}/{case_id}/")
 
     return CasePurgeReceiptOut(
         case_id=case_id,
         screening_id=screening_id,
-        purged_storage_objects=total_purged,
+        purged_storage_objects=0,
+        status="soft_deleted",
+        deleted_at=now,
+        purge_after=purge_after,
+        retention_days=retention_days,
     )
 
 
@@ -314,6 +362,7 @@ async def stream_case_events(
     if (
         case is None
         or case.tenant_id != auth.tenant.id
+        or case.deleted_at is not None
         or case.workflow_status == CaseWorkflowStatus.DELETING.value
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")

@@ -42,7 +42,7 @@ async def test_reaper_recovers_stale_documents_respects_thresholds_and_allows_re
     fresh_parsing_id = uuid.uuid4()
 
     verified_key = f"cases/{tenant_id}/{case_id}/{stale_parsing_id}/source.txt"
-    await storage.put_bytes(
+    verified_sha = await storage.put_bytes(
         verified_key,
         "补充检验单\n2026-07-15 血尿酸：440 μmol/L\n".encode(),
         content_type="text/plain",
@@ -62,7 +62,7 @@ async def test_reaper_recovers_stale_documents_respects_thresholds_and_allows_re
                 mime_type="text/plain",
                 detected_extension="txt",
                 file_size_bytes=64,
-                sha256_hash=uuid.uuid4().hex,
+                sha256_hash=verified_sha,
                 quarantine_key=f"quarantine/{case.tenant_id}/{case.id}/{stale_parsing_id}/u.txt",
                 storage_key=verified_key,
                 parse_status=DocumentParseStatus.PARSING.value,

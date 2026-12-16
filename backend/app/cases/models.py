@@ -64,7 +64,12 @@ class ScreeningCase(Base):
             "site_id",
             "screening_id",
             unique=True,
-            postgresql_where=text("workflow_status != 'deleting'"),
+            postgresql_where=text("workflow_status != 'deleting' AND deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_screening_cases_deleted_purge",
+            "purge_after",
+            postgresql_where=text("deleted_at IS NOT NULL"),
         ),
         CheckConstraint(
             "workflow_status IN ('open', 'need_more_info', 'finalized', 'amended', 'deleting')",
@@ -113,6 +118,10 @@ class ScreeningCase(Base):
     )
     active_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    delete_reason: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    purge_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

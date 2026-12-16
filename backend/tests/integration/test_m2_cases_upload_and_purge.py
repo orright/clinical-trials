@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -9,6 +10,7 @@ from app.audit.models import AuditLog
 from app.auth.models import Tenant, User
 from app.auth.security import hash_password
 from app.cases.models import CaseDocument, DocumentPage, ScreeningCase
+from app.cases.retention import purge_expired_soft_deleted_cases
 from app.core.database import AsyncSessionLocal, engine
 from app.ingestion.storage import get_storage_service
 from app.main import app
@@ -360,7 +362,7 @@ async def test_m2_quarantine_upload_pii_guard_cancel_and_two_phase_purge() -> No
         assert retry_resp.json()["parse_status"] == "parsed"
         assert retry_resp.json()["error_message"] == ""
 
-        # 10. Two-phase physical purge wipes S3 objects, DB rows, and leaves non-PHI audit receipt
+        # 10. Soft delete with retention window, then expired physical purge wipes S3 & DB
         aud_del = await client.delete(
             f"/api/v1/cases/{case_id}",
             headers={"Authorization": f"Bearer {tokens['aud']}"},
@@ -372,7 +374,26 @@ async def test_m2_quarantine_upload_pii_guard_cancel_and_two_phase_purge() -> No
             headers={"Authorization": f"Bearer {tokens['crc2']}"},
         )
         assert purge_resp.status_code == 200, purge_resp.text
-        assert purge_resp.json()["purged_storage_objects"] >= 1
+        assert purge_resp.json()["status"] == "soft_deleted"
+        assert purge_resp.json()["purged_storage_objects"] == 0
+        assert (
+            await client.get(
+                f"/api/v1/cases/{case_id}",
+                headers={"Authorization": f"Bearer {tokens['crc2']}"},
+            )
+        ).status_code == 404
+
+        # Objects & DB rows remain during retention; simulate expiry and run physical purge cron
+        async with AsyncSessionLocal() as db:
+            cid = uuid.UUID(case_id)
+            soft_case = await db.get(ScreeningCase, cid)
+            assert soft_case is not None and soft_case.deleted_at is not None
+            soft_case.purge_after = datetime.now(UTC) - timedelta(minutes=1)
+            await db.commit()
+
+        cron_result = await purge_expired_soft_deleted_cases()
+        assert cron_result.purged_cases >= 1
+        assert cron_result.purged_storage_objects >= 1
 
         # Zero S3 leftovers in both quarantine and verified prefixes
         assert await storage.list_keys(f"quarantine/{tenant_id}/{case_id}/") == []
@@ -391,6 +412,18 @@ async def test_m2_quarantine_upload_pii_guard_cancel_and_two_phase_purge() -> No
             assert (
                 await db.execute(select(PiiVaultEntry).where(PiiVaultEntry.case_id == cid))
             ).scalars().all() == []
+
+            soft_receipt = (
+                await db.execute(
+                    select(AuditLog).where(
+                        AuditLog.tenant_id == tenant_id,
+                        AuditLog.action_code == "CASE_SOFT_DELETED",
+                    )
+                )
+            ).scalar_one_or_none()
+            assert soft_receipt is not None
+            assert "S02-9001" in soft_receipt.target_label
+            assert "陈虚拟" not in soft_receipt.detail
 
             receipt = (
                 await db.execute(

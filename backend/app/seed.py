@@ -283,6 +283,7 @@ async def _ensure_synthetic_case(
                 ScreeningCase.study_id == study.id,
                 ScreeningCase.site_id == site.id,
                 ScreeningCase.screening_id == screening_id,
+                ScreeningCase.deleted_at.is_(None),
                 ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
             )
         )

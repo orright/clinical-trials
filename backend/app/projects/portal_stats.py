@@ -140,6 +140,7 @@ async def build_studies_out(
             ).where(
                 ScreeningCase.tenant_id == auth.tenant.id,
                 ScreeningCase.study_id.in_(study_ids),
+                ScreeningCase.deleted_at.is_(None),
                 ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
             )
         )

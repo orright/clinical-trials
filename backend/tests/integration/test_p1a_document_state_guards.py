@@ -49,7 +49,7 @@ async def test_document_ingestion_refreshes_updated_at_and_blocks_resurrection(
     storage = get_storage_service()
     doc_id = uuid.uuid4()
     verified_key = f"cases/{tenant_id}/{case_id}/{doc_id}/source.txt"
-    await storage.put_bytes(
+    sha = await storage.put_bytes(
         verified_key,
         "补充化验单\n2026-07-15 血尿酸：430 μmol/L\n".encode(),
         content_type="text/plain",
@@ -70,7 +70,7 @@ async def test_document_ingestion_refreshes_updated_at_and_blocks_resurrection(
                 mime_type="text/plain",
                 detected_extension="txt",
                 file_size_bytes=64,
-                sha256_hash=uuid.uuid4().hex,
+                sha256_hash=sha,
                 quarantine_key=f"quarantine/{case.tenant_id}/{case.id}/{doc_id}/u.txt",
                 storage_key=verified_key,
                 parse_status=DocumentParseStatus.PARSING.value,
@@ -85,12 +85,12 @@ async def test_document_ingestion_refreshes_updated_at_and_blocks_resurrection(
     observed_updated_at: list[datetime] = []
     orig_get_bytes = storage.get_bytes
 
-    async def _spy_get_bytes(key: str) -> bytes:
+    async def _spy_get_bytes(key: str, **kwargs: object) -> bytes:
         async with AsyncSessionLocal() as check_db:
             row = await check_db.get(CaseDocument, doc_id)
             assert row is not None
             observed_updated_at.append(row.updated_at)
-        return await orig_get_bytes(key)
+        return await orig_get_bytes(key, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(storage, "get_bytes", _spy_get_bytes)
     res = await pipeline.process_document_ingestion(doc_id)
@@ -135,19 +135,19 @@ async def test_zombie_document_worker_does_not_overwrite_reaped_or_retried_state
     doc_err_id = uuid.uuid4()
     key_ok = f"cases/{tenant_id}/{case_id}/{doc_ok_id}/source.txt"
     key_err = f"cases/{tenant_id}/{case_id}/{doc_err_id}/source.txt"
-    await storage.put_bytes(
+    sha_ok = await storage.put_bytes(
         key_ok, "检验单A\n2026-07-15 ALT 20 U/L\n".encode(), content_type="text/plain"
     )
-    await storage.put_bytes(
+    sha_err = await storage.put_bytes(
         key_err, "检验单B\n2026-07-15 ALT 22 U/L\n".encode(), content_type="text/plain"
     )
 
     async with AsyncSessionLocal() as db:
         case = await db.get(ScreeningCase, case_id)
         assert case is not None
-        for did, fname, skey in [
-            (doc_ok_id, "zombie_ok.txt", key_ok),
-            (doc_err_id, "zombie_err.txt", key_err),
+        for did, fname, skey, ssha in [
+            (doc_ok_id, "zombie_ok.txt", key_ok, sha_ok),
+            (doc_err_id, "zombie_err.txt", key_err, sha_err),
         ]:
             db.add(
                 CaseDocument(
@@ -160,7 +160,7 @@ async def test_zombie_document_worker_does_not_overwrite_reaped_or_retried_state
                     mime_type="text/plain",
                     detected_extension="txt",
                     file_size_bytes=64,
-                    sha256_hash=uuid.uuid4().hex,
+                    sha256_hash=ssha,
                     quarantine_key=f"quarantine/{case.tenant_id}/{case.id}/{did}/u.txt",
                     storage_key=skey,
                     parse_status=DocumentParseStatus.PARSING.value,
@@ -177,8 +177,8 @@ async def test_zombie_document_worker_does_not_overwrite_reaped_or_retried_state
     monkeypatch.setattr(pipeline, "publish_case_event", _capture_sse)
     orig_get_bytes = storage.get_bytes
 
-    async def _simulate_reap_mid_flight(key: str) -> bytes:
-        data = await orig_get_bytes(key)
+    async def _simulate_reap_mid_flight(key: str, **kwargs: object) -> bytes:
+        data = await orig_get_bytes(key, **kwargs)  # type: ignore[arg-type]
         if key == key_ok:
             # Mid-flight: reaper marks failed and a new retry starts with a newer updated_at
             async with AsyncSessionLocal() as db:

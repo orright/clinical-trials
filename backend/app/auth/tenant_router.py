@@ -98,6 +98,7 @@ async def get_tenant_overview(
             await db.execute(
                 select(func.count(ScreeningCase.id)).where(
                     ScreeningCase.tenant_id == tenant.id,
+                    ScreeningCase.deleted_at.is_(None),
                     ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
                 )
             )
