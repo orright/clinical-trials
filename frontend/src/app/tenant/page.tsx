@@ -8,6 +8,8 @@ import { AppShell } from "@/components/shell/app-shell";
 import { TenantDirectoryPanel } from "@/components/tenant/tenant-directory-panel";
 import { Button } from "@/components/ui/button";
 import { ArrowLeftIcon } from "@/components/ui/icons";
+import { TopProgressBar } from "@/components/ui/skeleton";
+import { TenantBodySkeleton } from "@/components/ui/admin-loading";
 import {
   createTenantUserApi,
   fetchTenantDirectoryApi,
@@ -230,14 +232,13 @@ export default function TenantManagementPage() {
         </>
       }
     >
+      {loading && <TopProgressBar fixed />}
       {loading ? (
-        <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
-          正在加载租户数据…
-        </div>
+        <TenantBodySkeleton />
       ) : !isTenantAdmin ? (
         <AdminOnlyNotice moduleName="租户与账号管理" />
       ) : (
-        <div className="h-full overflow-y-auto bg-[var(--bg-canvas)] p-3.5 md:p-6">
+        <div className="cra-content-enter h-full overflow-y-auto bg-[var(--bg-canvas)] p-3.5 md:p-6">
           <div className="mx-auto max-w-[1120px] space-y-5">
             {(notice || errorMsg) && (
               <div

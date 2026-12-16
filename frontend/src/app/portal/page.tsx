@@ -17,6 +17,12 @@ import {
   StudyIcon,
   TenantIcon,
 } from "@/components/ui/icons";
+import {
+  AuthBrandTransition,
+  PortalPageSkeleton,
+  PortalStudyCardsSkeleton,
+} from "@/components/ui/page-loading";
+import { Skeleton, TopProgressBar } from "@/components/ui/skeleton";
 import { ApiError, fetchStudiesApi, logoutApi, type ApiStudy } from "@/lib/api-client";
 import {
   buildStudyHref,
@@ -119,11 +125,10 @@ function PortalPageInner() {
   }, [studies, searchTerm, filterBy, sortBy, mode]);
 
   if (authState !== "authenticated" || !user) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
-        {authState === "checking" ? "正在核验登录态…" : "未登录，正在跳转至登录页…"}
-      </div>
-    );
+    if (authState === "checking") {
+      return <PortalPageSkeleton label="正在核验登录态…" />;
+    }
+    return <AuthBrandTransition label="未登录，正在跳转至登录页…" />;
   }
 
   const switchMode = (nextMode: PortalTabMode) => {
@@ -170,7 +175,8 @@ function PortalPageInner() {
           }`;
 
   return (
-    <div className="grid min-h-[100dvh] grid-rows-[52px_1fr] bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+    <div className="relative grid min-h-[100dvh] grid-rows-[52px_1fr] bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+      {loading && <TopProgressBar fixed />}
       {/* Portal Top Header (52px) */}
       <header className="sticky top-0 z-20 flex h-[52px] items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg-surface)] px-4 sm:px-5">
         <Link
@@ -265,9 +271,13 @@ function PortalPageInner() {
                     </span>
                   </span>
                 </span>
-                <span className="font-mono-num shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
-                  {totalActionableCases}
-                </span>
+                {loading ? (
+                  <Skeleton radius="full" tone="subtle" className="h-5 w-7 shrink-0" />
+                ) : (
+                  <span className="font-mono-num shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                    {totalActionableCases}
+                  </span>
+                )}
               </button>
 
               <button
@@ -288,9 +298,13 @@ function PortalPageInner() {
                     </span>
                   </span>
                 </span>
-                <span className="font-mono-num shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
-                  {totalReportReady}
-                </span>
+                {loading ? (
+                  <Skeleton radius="full" tone="subtle" className="h-5 w-7 shrink-0" />
+                ) : (
+                  <span className="font-mono-num shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                    {totalReportReady}
+                  </span>
+                )}
               </button>
             </nav>
           </div>
@@ -405,13 +419,17 @@ function PortalPageInner() {
 
             {/* Summary Strip */}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-muted)]">
-              <span>
-                共展示{" "}
-                <strong className="font-mono-num font-semibold text-[var(--ink-primary)]">
-                  {filteredStudies.length}
-                </strong>{" "}
-                / {studies.length} 个授权试验项目
-              </span>
+              {loading ? (
+                <Skeleton tone="subtle" className="h-4 w-40" />
+              ) : (
+                <span>
+                  共展示{" "}
+                  <strong className="font-mono-num font-semibold text-[var(--ink-primary)]">
+                    {filteredStudies.length}
+                  </strong>{" "}
+                  / {studies.length} 个授权试验项目
+                </span>
+              )}
               <span>所有统计均严格按当前账号授权中心聚合（零 PHI 视图）</span>
             </div>
 
@@ -423,11 +441,9 @@ function PortalPageInner() {
 
             {/* Project Cards Grid */}
             {loading ? (
-              <div className="mt-6 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--bg-surface)] py-16 text-center text-[13px] text-[var(--ink-muted)]">
-                正在加载授权试验项目…
-              </div>
+              <PortalStudyCardsSkeleton count={4} />
             ) : filteredStudies.length === 0 ? (
-              <div className="mt-6 rounded-[var(--radius-lg)] border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-6 py-14 text-center">
+              <div className="cra-content-enter mt-6 rounded-[var(--radius-lg)] border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-6 py-14 text-center">
                 <div className="text-[14.5px] font-bold text-[var(--ink-primary)]">
                   {studies.length === 0
                     ? "当前账号尚未分配任何试验项目"
@@ -453,7 +469,7 @@ function PortalPageInner() {
                 )}
               </div>
             ) : (
-              <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
+              <div className="cra-content-enter mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
                 {filteredStudies.map((study) => (
                   <PortalStudyCard
                     key={study.id}
@@ -474,13 +490,7 @@ function PortalPageInner() {
 
 export default function PortalPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
-          正在加载项目 Portal…
-        </div>
-      }
-    >
+    <Suspense fallback={<PortalPageSkeleton />}>
       <PortalPageInner />
     </Suspense>
   );

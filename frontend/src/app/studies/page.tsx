@@ -18,6 +18,11 @@ import {
   StudySitesPanel,
 } from "@/components/studies/study-sites-members-panel";
 import { Button } from "@/components/ui/button";
+import { TopProgressBar } from "@/components/ui/skeleton";
+import {
+  StudiesBodySkeleton,
+  StudiesPageSkeleton,
+} from "@/components/ui/admin-loading";
 import {
   deleteStudyApi,
   fetchStudyMembershipsApi,
@@ -216,10 +221,9 @@ function StudiesManagementInner() {
         </>
       }
     >
+      {loading && <TopProgressBar fixed />}
       {loading ? (
-        <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
-          正在加载试验项目列表…
-        </div>
+        <StudiesBodySkeleton />
       ) : !isTenantAdmin ? (
         <AdminOnlyNotice moduleName="项目与标准配置" />
       ) : unauthorizedStudy ? (
@@ -244,7 +248,7 @@ function StudiesManagementInner() {
           </div>
         </div>
       ) : (
-        <div className="grid h-full grid-cols-1 overflow-y-auto lg:grid-cols-[288px_1fr] lg:overflow-hidden">
+        <div className="cra-content-enter grid h-full grid-cols-1 overflow-y-auto lg:grid-cols-[288px_1fr] lg:overflow-hidden">
           {/* Left Study Directory Sidebar */}
           <aside className="flex max-h-[210px] flex-col gap-1 overflow-y-auto border-b border-[var(--border)] bg-[var(--bg-surface)] p-3 lg:max-h-none lg:border-r lg:border-b-0 lg:p-3.5">
             <div className="px-2 pb-1.5 text-[12px] font-semibold text-[var(--ink-muted)]">
@@ -418,13 +422,7 @@ function StudiesManagementInner() {
 
 export default function StudiesManagementPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
-          正在加载试验项目管理…
-        </div>
-      }
-    >
+    <Suspense fallback={<StudiesPageSkeleton />}>
       <StudiesManagementInner />
     </Suspense>
   );

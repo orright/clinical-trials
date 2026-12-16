@@ -13,6 +13,13 @@ import {
   StudyIcon,
   TenantIcon,
 } from "@/components/ui/icons";
+import {
+  AuthBrandTransition,
+  WorkspaceMetricsSkeleton,
+  WorkspacePageSkeleton,
+  WorkspaceRecentStudiesSkeleton,
+} from "@/components/ui/page-loading";
+import { TopProgressBar } from "@/components/ui/skeleton";
 import { fetchTenantOverviewApi, type ApiTenantOverview } from "@/lib/api-admin";
 import { ApiError, fetchStudiesApi, logoutApi, type ApiStudy } from "@/lib/api-client";
 import {
@@ -69,11 +76,10 @@ export default function WorkspacePage() {
   }, [authState, user]);
 
   if (authState !== "authenticated" || !user) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
-        {authState === "checking" ? "正在核验登录态…" : "未登录，正在跳转至登录页…"}
-      </div>
-    );
+    if (authState === "checking") {
+      return <WorkspacePageSkeleton label="正在核验登录态…" />;
+    }
+    return <AuthBrandTransition label="未登录，正在跳转至登录页…" />;
   }
 
   const showStudiesApp = canManageStudies(user);
@@ -116,7 +122,8 @@ export default function WorkspacePage() {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+    <div className="relative min-h-[100dvh] bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+      {loading && <TopProgressBar fixed />}
       {/* Top Header */}
       <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg-surface)] px-4 sm:px-7">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -222,7 +229,7 @@ export default function WorkspacePage() {
             ctaLabel="进入 Portal →"
             metrics={
               loading ? (
-                <span className="text-[var(--ink-muted)]">正在汇总项目统计…</span>
+                <WorkspaceMetricsSkeleton count={readOnlyAuditor ? 2 : 3} />
               ) : readOnlyAuditor ? (
                 <>
                   <span>
@@ -273,20 +280,24 @@ export default function WorkspacePage() {
               scopeTag="租户管理员专属"
               ctaLabel="进入配置 →"
               metrics={
-                <>
-                  <span>
-                    已发布标准{" "}
-                    <strong className="font-mono-num text-[var(--ink-primary)]">
-                      {publishedCount}
-                    </strong>
-                  </span>
-                  <span>
-                    未发布项目{" "}
-                    <strong className="font-mono-num text-[var(--ink-primary)]">
-                      {Math.max(0, studies.length - publishedCount)}
-                    </strong>
-                  </span>
-                </>
+                loading ? (
+                  <WorkspaceMetricsSkeleton count={2} />
+                ) : (
+                  <>
+                    <span>
+                      已发布标准{" "}
+                      <strong className="font-mono-num text-[var(--ink-primary)]">
+                        {publishedCount}
+                      </strong>
+                    </span>
+                    <span>
+                      未发布项目{" "}
+                      <strong className="font-mono-num text-[var(--ink-primary)]">
+                        {Math.max(0, studies.length - publishedCount)}
+                      </strong>
+                    </span>
+                  </>
+                )
               }
             />
           )}
@@ -315,20 +326,24 @@ export default function WorkspacePage() {
                   scopeTag="租户管理员专属"
                   ctaLabel="进入管理 →"
                   metrics={
-                    <>
-                      <span>
-                        租户成员{" "}
-                        <strong className="font-mono-num text-[var(--ink-primary)]">
-                          {tenantOverview?.user_count ?? "—"}
-                        </strong>
-                      </span>
-                      <span>
-                        参研中心{" "}
-                        <strong className="font-mono-num text-[var(--ink-primary)]">
-                          {tenantOverview?.site_count ?? "—"}
-                        </strong>
-                      </span>
-                    </>
+                    loading ? (
+                      <WorkspaceMetricsSkeleton count={2} />
+                    ) : (
+                      <>
+                        <span>
+                          租户成员{" "}
+                          <strong className="font-mono-num text-[var(--ink-primary)]">
+                            {tenantOverview?.user_count ?? "—"}
+                          </strong>
+                        </span>
+                        <span>
+                          参研中心{" "}
+                          <strong className="font-mono-num text-[var(--ink-primary)]">
+                            {tenantOverview?.site_count ?? "—"}
+                          </strong>
+                        </span>
+                      </>
+                    )
                   }
                 />
               )}
@@ -372,15 +387,13 @@ export default function WorkspacePage() {
 
         <div className="overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--bg-surface)]">
           {loading ? (
-            <div className="px-4 py-8 text-center text-[12.5px] text-[var(--ink-muted)]">
-              正在加载授权项目…
-            </div>
+            <WorkspaceRecentStudiesSkeleton rows={3} />
           ) : quickStudies.length === 0 ? (
-            <div className="px-4 py-8 text-center text-[12.5px] text-[var(--ink-muted)]">
+            <div className="cra-content-enter px-4 py-8 text-center text-[12.5px] text-[var(--ink-muted)]">
               当前账号暂无授权试验项目，请联系租户管理员在「项目管理」中分配权限。
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border-subtle)]">
+            <div className="cra-content-enter divide-y divide-[var(--border-subtle)]">
               {quickStudies.map(({ study, lastTab, visitedAt }) => {
                 const targetHref = buildStudyHref(
                   lastTab === "reports" ? "/reports" : "/cases",

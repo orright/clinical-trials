@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { InlineProgressTrack } from "@/components/ui/skeleton";
+import { ScanDocumentPageSkeleton } from "@/components/ui/workbench-loading";
 import {
   fetchDocumentPageImageBlobApi,
   openOriginalDocumentFileApi,
@@ -324,7 +326,13 @@ export function LiveDocumentPane({
           )}
           {isParsing && (
             <div className="rounded-[var(--radius-md)] border border-[var(--brand)]/30 bg-[var(--brand-soft)] px-4 py-2.5 text-[12.5px] text-[var(--brand)]">
-              正在后台执行云端 OCR 识别与 PII 脱敏（共 {activeDoc.page_count || "待统计"} 页），完成后将自动刷新…
+              <div className="flex items-center gap-2 font-medium">
+                <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--brand)]" aria-hidden="true" />
+                <span>
+                  正在后台执行云端 OCR 识别与 PII 脱敏（共 {activeDoc.page_count || "待统计"} 页），完成后将自动刷新…
+                </span>
+              </div>
+              <InlineProgressTrack className="mt-2 bg-white/75" />
             </div>
           )}
         </div>
@@ -348,16 +356,14 @@ export function LiveDocumentPane({
             </div>
             <div className="min-h-0 flex-1 overflow-auto p-3.5">
               {imageLoading ? (
-                <div className="flex h-64 items-center justify-center rounded-[var(--radius-md)] border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] text-[12.5px] text-[var(--ink-muted)]">
-                  正在安全渲染第 P{effectivePageNum} 页原始扫描稿…
-                </div>
+                <ScanDocumentPageSkeleton pageNum={effectivePageNum} />
               ) : imageError ? (
                 <div className="rounded-[var(--radius-md)] border border-[var(--alert-border)] bg-[var(--alert-bg)] p-4 text-[12.5px] text-[var(--alert-ink)]">
                   <div className="font-bold">无法展示扫描原稿</div>
                   <p className="mt-1">{imageError}</p>
                 </div>
               ) : imageUrl ? (
-                <div className="flex justify-center">
+                <div className="cra-content-enter flex justify-center">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={imageUrl}

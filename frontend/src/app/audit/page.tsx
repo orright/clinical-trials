@@ -8,6 +8,12 @@ import { AdminOnlyNotice } from "@/components/shell/admin-only-notice";
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
 import { DownloadIcon } from "@/components/ui/icons";
+import { Skeleton, TopProgressBar } from "@/components/ui/skeleton";
+import {
+  AuditBodySkeleton,
+  AuditPageSkeleton,
+  AuditTableRowsSkeleton,
+} from "@/components/ui/admin-loading";
 import {
   ApiError,
   downloadAuditCsvApi,
@@ -196,10 +202,9 @@ function AuditPageInner() {
         </>
       }
     >
+      {(!studiesLoaded || loading) && <TopProgressBar fixed />}
       {!studiesLoaded ? (
-        <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
-          正在核验访问权限…
-        </div>
+        <AuditBodySkeleton label="正在核验访问权限…" />
       ) : !isTenantAdmin ? (
         <AdminOnlyNotice moduleName="合规审计中心" />
       ) : unauthorizedStudy ? (
@@ -268,7 +273,7 @@ function AuditPageInner() {
             <div className="md:pl-5">
               <div className="text-[12px] text-[var(--ink-muted)]">数据库只追加记录</div>
               <div className="font-mono-num mt-0.5 text-[18px] font-bold text-[var(--ink-primary)]">
-                {logs.length} 条记录
+                {loading ? <Skeleton className="mt-1 h-6 w-24" /> : `${logs.length} 条记录`}
               </div>
               <div className="mt-0.5 text-[12px] text-[var(--ink-secondary)]">
                 实时记录标准发布、上传校验、AI 初筛、人工改判与报告导出
@@ -301,9 +306,13 @@ function AuditPageInner() {
                 <option value="自动任务">自动任务</option>
               </select>
             </div>
-            <span className="text-[12px] text-[var(--ink-muted)]">
-              命中 {logs.length} 条不可篡改事件
-            </span>
+            {loading ? (
+              <Skeleton tone="subtle" className="h-4 w-32" />
+            ) : (
+              <span className="text-[12px] text-[var(--ink-muted)]">
+                命中 {logs.length} 条不可篡改事件
+              </span>
+            )}
           </div>
 
           <div className="overflow-x-auto rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--bg-surface)]">
@@ -320,20 +329,16 @@ function AuditPageInner() {
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] text-[12px]">
                 {loading ? (
-                  <tr>
-                    <td colSpan={6} className="py-10 text-center text-[var(--ink-muted)]">
-                      正在加载审计日志…
-                    </td>
-                  </tr>
+                  <AuditTableRowsSkeleton rows={7} />
                 ) : logs.length === 0 ? (
-                  <tr>
+                  <tr className="cra-content-enter">
                     <td colSpan={6} className="py-10 text-center text-[var(--ink-muted)]">
                       暂无符合条件的审计日志记录
                     </td>
                   </tr>
                 ) : (
                   logs.map((row) => (
-                    <tr key={row.id} className="hover:bg-[var(--bg-toolbar)]">
+                    <tr key={row.id} className="cra-content-enter hover:bg-[var(--bg-toolbar)]">
                       <td className="font-mono-num whitespace-nowrap px-4 py-3 font-bold text-[var(--ink-primary)]">
                         {row.event_code}
                       </td>
@@ -372,13 +377,7 @@ function AuditPageInner() {
 
 export default function AuditPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex h-screen items-center justify-center bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]">
-          正在加载审计中心…
-        </div>
-      }
-    >
+    <Suspense fallback={<AuditPageSkeleton />}>
       <AuditPageInner />
     </Suspense>
   );

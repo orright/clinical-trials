@@ -18,7 +18,7 @@
 - `--alert-ink` / `--alert-bg` / `--alert-border`：仅用于“源文档口径矛盾（Source Data Discrepancy）”横幅提示。（Agent 推断）
 - 字体：界面正文与标题统一用 `--font-sans`（正文 `13px`，辅助/表格表头 `12px`，筛选号与页标题 `15px–20px`）；筛选号、日期、检验数值、ULN/eGFR 算式与审计编号统一用 `--font-mono` 并启用等宽数字 `.font-mono-num` / `.tabular-num`。（Agent 推断）
 - 形状与阴影：状态标签圆角 `--radius-sm`，按钮与输入框 `--radius-md`，面板与报告纸张 `--radius-lg`；仅纸面文档/浮起卡片使用 `--shadow-sheet`，普通区块优先靠留白与 `1px` `--border` 分隔。（Agent 推断）
-- 动效：悬停与选中过渡统一使用 `--dur-fast` 与 `--ease-std`，工作台切页与改判保持安静克制，不做弹跳或整页重入场动画。（Agent 推断）
+- 动效：悬停与选中过渡统一使用 `--dur-fast` 与 `--ease-std`，内容就绪平滑入场使用 `--dur-enter`（200ms / 4px 位移 / 零过冲）与 `--ease-enter`；页面与面板载入禁用纯文字占位与旋转菊花，统一采用 `--skeleton-base` / `--skeleton-subtle` / `--skeleton-brand` 骨架微光扫过（`--dur-shimmer`）配顶部 2px 钴蓝细进度条（`--dur-progress`），并在 `prefers-reduced-motion: reduce` 下自动降级为静态占位。（Agent 推断）
 
 ## 可用组件
 - 样式体系：Tailwind CSS v4 + CSS 变量（入口 `frontend/src/app/globals.css`），图标统一使用 `frontend/src/components/ui/icons.tsx`（1.75px 线宽线性 SVG，禁止混用 Emoji）。（Agent 推断）
@@ -26,6 +26,7 @@
 - `frontend/src/components/ui/button.tsx`：标准按钮（`primary` / `secondary` / `ghost`，高 `32px` 或 `34px`），同一工具栏只保留一个 `primary` 主动作。（Agent 推断）
 - `frontend/src/components/ui/status-badge.tsx`：无歧义临床入组结论标签（`ImpactBadge`）与案例状态标签（`CaseStateBadge`），禁止在页面手写“符合/不符合”模糊文案。（Agent 推断）
 - `frontend/src/components/review-workbench/document-reader.tsx` 与 `frontend/src/components/review-workbench/audit-table.tsx`：双栏溯源复核核心组件。（用户确认）
+- `frontend/src/components/ui/skeleton.tsx`、`frontend/src/components/ui/page-loading.tsx`、`frontend/src/components/ui/workbench-loading.tsx` 与 `frontend/src/components/ui/admin-loading.tsx`：全站载入过渡动画与 1:1 版面贴合骨架屏原语（含 `sr-only` 无障碍语义播报）。（Agent 推断）
 
 ## 样板页面
 - `frontend/src/app/cases/[caseId]/page.tsx`：代表性样板页（双栏溯源复核工作台），完全按本规范实现，取值与比例以该页为准。（用户确认）
