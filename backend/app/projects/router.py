@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -18,7 +19,7 @@ from app.cases.models import CaseWorkflowStatus, ScreeningCase
 from app.core.database import get_db
 from app.core.redis_client import get_redis
 from app.ingestion.events import cancel_case_key, mark_case_cancelled, sse_log_key
-from app.ingestion.storage import get_storage_service
+from app.ingestion.storage import StorageError, get_storage_service
 from app.projects.models import (
     Site,
     Study,
@@ -34,6 +35,7 @@ from app.projects.schemas import (
     StudyUpdate,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/studies", tags=["studies"])
 
 
@@ -193,16 +195,34 @@ async def delete_study(
         await db.commit()
 
         storage = get_storage_service()
-        redis = get_redis()
-        for cid in case_ids:
-            await mark_case_cancelled(cid)
-            total_purged += await storage.delete_prefix(f"quarantine/{auth.tenant.id}/{cid}/")
-            total_purged += await storage.delete_prefix(f"cases/{auth.tenant.id}/{cid}/")
-            evict_preview_cache_prefix(f"cases/{auth.tenant.id}/{cid}/")
-            await redis.delete(sse_log_key(cid), cancel_case_key(cid))
+        try:
+            for cid in case_ids:
+                await mark_case_cancelled(cid)
+                total_purged += await storage.delete_prefix(f"quarantine/{auth.tenant.id}/{cid}/")
+                total_purged += await storage.delete_prefix(f"cases/{auth.tenant.id}/{cid}/")
+                evict_preview_cache_prefix(f"cases/{auth.tenant.id}/{cid}/")
+        except StorageError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"对象存储清理失败，已中止删除数据库记录：{exc}",
+            ) from exc
 
-        # Delete cases first so cascaded assessment_runs do not hit criteria_versions RESTRICT FK
-        await db.execute(delete(ScreeningCase).where(ScreeningCase.study_id == study.id))
+        # Guard against cases concurrently inserted after Phase 1 commit
+        concurrent_new = (
+            await db.execute(
+                select(ScreeningCase.id)
+                .where(ScreeningCase.study_id == study.id, ScreeningCase.id.notin_(case_ids))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if concurrent_new is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="删除期间检测到新创建的受试者案例，请重试删除试验项目",
+            )
+
+        # Delete only purged cases so cascaded assessment_runs don't hit criteria RESTRICT FK
+        await db.execute(delete(ScreeningCase).where(ScreeningCase.id.in_(case_ids)))
 
     await db.execute(delete(Study).where(Study.id == study.id))
     await record_audit_event(
@@ -221,6 +241,14 @@ async def delete_study(
         ),
     )
     await db.commit()
+
+    if case_ids:
+        try:
+            redis = get_redis()
+            for cid in case_ids:
+                await redis.delete(sse_log_key(cid), cancel_case_key(cid))
+        except Exception:
+            logger.warning("Failed to clear Redis keys after deleting study %s", study_id)
     return StudyDeleteReceiptOut(
         study_id=study_id,
         code=study_code,

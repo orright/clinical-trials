@@ -108,7 +108,11 @@ async def _load_case(
     if for_update:
         stmt = stmt.with_for_update()
     case = (await db.execute(stmt)).scalar_one_or_none()
-    if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
+    if (
+        case is None
+        or case.deleted_at is not None
+        or case.workflow_status == CaseWorkflowStatus.DELETING.value
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="受试者案例不存在")
     await ensure_site_access(db, auth, case.study_id, case.site_id, allowed_roles=allowed_roles)
     return case

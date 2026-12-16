@@ -80,8 +80,27 @@ class CaseDeleteRequest(BaseModel):
 class CasePurgeReceiptOut(BaseModel):
     case_id: uuid.UUID
     screening_id: str
-    purged_storage_objects: int
-    status: str = "purged"
+    purged_storage_objects: int = 0
+    status: str = "soft_deleted"
+    deleted_at: datetime | None = None
+    purge_after: datetime | None = None
+    retention_days: int | None = None
+
+
+class DeletedCaseOut(BaseModel):
+    id: uuid.UUID
+    study_id: uuid.UUID
+    study_code: str
+    site_id: uuid.UUID
+    site_code: str
+    site_name: str
+    screening_id: str
+    workflow_status: str
+    deleted_at: datetime
+    deleted_by: uuid.UUID | None
+    delete_reason: str
+    purge_after: datetime | None
+    document_count: int
 
 
 class PresignUploadRequest(BaseModel):

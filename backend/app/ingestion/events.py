@@ -64,6 +64,11 @@ async def mark_case_cancelled(case_id: uuid.UUID) -> None:
     await redis.set(cancel_case_key(case_id), "1", ex=3600)
 
 
+async def clear_case_cancelled(case_id: uuid.UUID) -> None:
+    redis = get_redis()
+    await redis.delete(cancel_case_key(case_id))
+
+
 async def is_cancelled(case_id: uuid.UUID, doc_id: uuid.UUID) -> bool:
     redis = get_redis()
     vals = await redis.mget(cancel_doc_key(case_id, doc_id), cancel_case_key(case_id))

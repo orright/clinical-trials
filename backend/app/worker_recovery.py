@@ -190,7 +190,11 @@ async def _reap_stale_documents(
             try:
                 async with db.begin_nested():
                     case = await db.get(ScreeningCase, case_id)
-                    if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
+                    if (
+                        case is None
+                        or case.deleted_at is not None
+                        or case.workflow_status == CaseWorkflowStatus.DELETING.value
+                    ):
                         continue
                     prev_status = doc.parse_status
                     msg = (
@@ -265,7 +269,11 @@ async def _reap_stale_runs(
             try:
                 async with db.begin_nested():
                     case = await db.get(ScreeningCase, case_id)
-                    if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
+                    if (
+                        case is None
+                        or case.deleted_at is not None
+                        or case.workflow_status == CaseWorkflowStatus.DELETING.value
+                    ):
                         continue
                     prev_status = run.status
                     run.status = AssessmentRunStatus.FAILED.value

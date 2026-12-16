@@ -68,6 +68,9 @@ export interface ApiPurgeReceipt {
   screening_id: string;
   purged_storage_objects: number;
   status: string;
+  deleted_at?: string | null;
+  purge_after?: string | null;
+  retention_days?: number | null;
 }
 
 export interface CaseSseEvent {

@@ -5,10 +5,12 @@ from typing import Any
 from arq import cron
 from arq.connections import RedisSettings
 
+from app.cases.retention import purge_expired_soft_deleted_cases
 from app.core.config import get_settings
 from app.core.database import engine
 from app.core.models_registry import register_all_models
 from app.ingestion.pipeline import process_document_ingestion
+from app.ingestion.reconcile import run_daily_storage_reconciliation_all_tenants
 from app.worker_recovery import reap_stale_tasks
 from app.workflow_engine.orchestrator import execute_assessment_run
 
@@ -48,6 +50,24 @@ async def reap_stale_tasks_task(ctx: dict[str, Any]) -> dict[str, int]:
     return await reap_stale_tasks()
 
 
+async def purge_expired_cases_cron(ctx: dict[str, Any]) -> dict[str, int]:
+    """Daily ARQ cron physically purging soft-deleted cases past retention deadline."""
+    _ = ctx
+    res = await purge_expired_soft_deleted_cases()
+    return {
+        "scanned_cases": res.scanned_cases,
+        "purged_cases": res.purged_cases,
+        "failed_cases": res.failed_cases,
+        "purged_storage_objects": res.purged_storage_objects,
+    }
+
+
+async def reconcile_storage_cron(ctx: dict[str, Any]) -> dict[str, int]:
+    """Daily ARQ cron generating read-only DB vs S3/COS storage reconciliation reports."""
+    _ = ctx
+    return await run_daily_storage_reconciliation_all_tenants()
+
+
 async def on_worker_shutdown(ctx: dict[str, Any]) -> None:
     """Release database connection pool cleanly after in-flight jobs drain on stop signal."""
     _ = ctx
@@ -64,6 +84,8 @@ class WorkerSettings:
             unique=True,
             timeout=120,
         ),
+        cron(purge_expired_cases_cron, hour={2}, minute={0}),
+        cron(reconcile_storage_cron, hour={3}, minute={0}),
     ]
     on_shutdown = on_worker_shutdown
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)

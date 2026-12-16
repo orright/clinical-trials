@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     s3_access_key_id: str = "minioadmin"
     s3_secret_access_key: str = "minioadmin123"
     s3_addressing_style: Literal["auto", "virtual", "path"] = "auto"
+    storage_verify_checksum: bool = True
+    case_soft_delete_retention_days: int = 30
+    reconcile_uploading_stale_hours: int = 24
 
     ocr_provider: str = "textin"
     textin_app_id: str = ""
@@ -79,6 +82,13 @@ class Settings(BaseSettings):
     @classmethod
     def ensure_leading_slash(cls, value: str) -> str:
         return value if value.startswith("/") else f"/{value}"
+
+    @field_validator("case_soft_delete_retention_days", "reconcile_uploading_stale_hours")
+    @classmethod
+    def ensure_positive_int(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("Retention and reconciliation thresholds must be >= 1")
+        return value
 
     @model_validator(mode="after")
     def reject_weak_secrets_in_production(self) -> "Settings":

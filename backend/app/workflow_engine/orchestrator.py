@@ -42,9 +42,39 @@ def _compute_overall_conclusion(rows: list[CriterionAssessment]) -> str:
     return OverallConclusion.ELIGIBLE_PRELIMINARY.value
 
 
+async def _is_run_still_running(case_id: uuid.UUID, run_id: uuid.UUID) -> bool:
+    async with AsyncSessionLocal() as db:
+        case = await db.get(ScreeningCase, case_id)
+        run = await db.get(AssessmentRun, run_id)
+        return (
+            case is not None
+            and run is not None
+            and case.deleted_at is None
+            and case.workflow_status != CaseWorkflowStatus.DELETING.value
+            and run.status == AssessmentRunStatus.RUNNING.value
+        )
+
+
 async def execute_assessment_run(run_id: uuid.UUID) -> str:
     """Execute Stage 1 (facts + math) -> Stage 2 (criteria) -> Run v2 override inheritance."""
     async with AsyncSessionLocal() as db:
+        run_case_id = (
+            await db.execute(select(AssessmentRun.case_id).where(AssessmentRun.id == run_id))
+        ).scalar_one_or_none()
+        if run_case_id is None:
+            return "missing"
+        # Lock parent ScreeningCase BEFORE child AssessmentRun (global lock order)
+        case = (
+            await db.execute(
+                select(ScreeningCase).where(ScreeningCase.id == run_case_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if (
+            case is None
+            or case.deleted_at is not None
+            or case.workflow_status == CaseWorkflowStatus.DELETING.value
+        ):
+            return "deleting"
         run = (
             await db.execute(
                 select(AssessmentRun).where(AssessmentRun.id == run_id).with_for_update()
@@ -54,9 +84,6 @@ async def execute_assessment_run(run_id: uuid.UUID) -> str:
             return "missing"
         if run.status != AssessmentRunStatus.QUEUED.value:
             return f"skipped:{run.status}"
-        case = await db.get(ScreeningCase, run.case_id)
-        if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
-            return "deleting"
 
         run.status = AssessmentRunStatus.RUNNING.value
         run.started_at = datetime.now(UTC)
@@ -137,6 +164,9 @@ async def execute_assessment_run(run_id: uuid.UUID) -> str:
             screening_date=screening_date,
             icf_date=icf_date,
         )
+        if not await _is_run_still_running(case_id, run_id):
+            return "cancelled"
+
         await publish_case_event(
             case_id,
             "run_stage1_done",
@@ -163,18 +193,25 @@ async def execute_assessment_run(run_id: uuid.UUID) -> str:
 
         # Persist results + Run v2 smart human-override inheritance
         async with AsyncSessionLocal() as db:
+            # Lock parent ScreeningCase BEFORE child AssessmentRun (matches DELETE /cases/{id})
+            case = (
+                await db.execute(
+                    select(ScreeningCase).where(ScreeningCase.id == case_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if (
+                case is None
+                or case.deleted_at is not None
+                or case.workflow_status == CaseWorkflowStatus.DELETING.value
+            ):
+                return "deleting"
             run = (
                 await db.execute(
                     select(AssessmentRun).where(AssessmentRun.id == run_id).with_for_update()
                 )
             ).scalar_one_or_none()
-            case = await db.get(ScreeningCase, case_id)
-            if (
-                case is None
-                or run is None
-                or case.workflow_status == CaseWorkflowStatus.DELETING.value
-            ):
-                return "deleting"
+            if run is None:
+                return "missing"
             if run.status != AssessmentRunStatus.RUNNING.value:
                 return f"skipped:{run.status}"
 
@@ -299,24 +336,36 @@ async def execute_assessment_run(run_id: uuid.UUID) -> str:
     except Exception as exc:
         err_text = format_exc(exc)
         marked_failed = False
-        final_status = "missing"
+        final_status = "deleting"
         async with AsyncSessionLocal() as db:
-            run = (
+            case = (
                 await db.execute(
-                    select(AssessmentRun).where(AssessmentRun.id == run_id).with_for_update()
+                    select(ScreeningCase).where(ScreeningCase.id == case_id).with_for_update()
                 )
             ).scalar_one_or_none()
-            if run is not None:
-                final_status = run.status
-                if run.status in {
-                    AssessmentRunStatus.QUEUED.value,
-                    AssessmentRunStatus.RUNNING.value,
-                }:
-                    run.status = AssessmentRunStatus.FAILED.value
-                    run.error_message = err_text[:500]
-                    run.completed_at = datetime.now(UTC)
-                    await db.commit()
-                    marked_failed = True
+            if (
+                case is not None
+                and case.deleted_at is None
+                and case.workflow_status != CaseWorkflowStatus.DELETING.value
+            ):
+                run = (
+                    await db.execute(
+                        select(AssessmentRun).where(AssessmentRun.id == run_id).with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if run is None:
+                    final_status = "missing"
+                else:
+                    final_status = run.status
+                    if run.status in {
+                        AssessmentRunStatus.QUEUED.value,
+                        AssessmentRunStatus.RUNNING.value,
+                    }:
+                        run.status = AssessmentRunStatus.FAILED.value
+                        run.error_message = err_text[:500]
+                        run.completed_at = datetime.now(UTC)
+                        await db.commit()
+                        marked_failed = True
         if marked_failed:
             await publish_case_event(
                 case_id,
@@ -324,4 +373,4 @@ async def execute_assessment_run(run_id: uuid.UUID) -> str:
                 {"run_id": str(run_id), "error": err_text[:200]},
             )
             return "failed"
-        return f"skipped:{final_status}"
+        return final_status if final_status == "deleting" else f"skipped:{final_status}"

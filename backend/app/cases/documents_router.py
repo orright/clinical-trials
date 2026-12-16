@@ -13,7 +13,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import record_audit_event
@@ -21,9 +21,10 @@ from app.auth.deps import AuthContext, get_auth_context
 from app.cases.document_helpers import (
     dispatch_parse,
     extract_safe_ext,
-    fetch_verified_doc_bytes_cached,
     load_active_case,
+    load_verified_document_bytes,
     lock_case_document,
+    record_integrity_failure_audit,
     render_source_page_jpeg,
     sanitize_filename,
     verify_quarantine_and_promote,
@@ -44,7 +45,7 @@ from app.cases.schemas import (
 from app.core.database import get_db
 from app.ingestion.events import clear_document_cancelled, mark_document_cancelled
 from app.ingestion.pipeline import _refresh_case_privacy_and_demographics
-from app.ingestion.storage import StorageError, get_storage_service
+from app.ingestion.storage import StorageError, StorageIntegrityError, get_storage_service
 from app.projects.models import Study, StudyRole
 from app.worker_recovery import next_monotonic_utc
 
@@ -103,14 +104,42 @@ async def complete_quarantine_upload(
     db: AsyncSession = Depends(get_db),
 ) -> DocumentOut:
     case = await load_active_case(db, auth, case_id, allowed_roles=_UPLOAD_ROLES)
-    doc = await lock_case_document(db, case.id, doc_id)
-    if doc.parse_status != DocumentParseStatus.UPLOADING.value:
+    # Atomically claim uploading -> verifying so concurrent /complete requests cannot race
+    claimed_id = (
+        await db.execute(
+            update(CaseDocument)
+            .where(
+                CaseDocument.id == doc_id,
+                CaseDocument.case_id == case.id,
+                CaseDocument.parse_status == DocumentParseStatus.UPLOADING.value,
+            )
+            .values(parse_status=DocumentParseStatus.VERIFYING.value)
+            .returning(CaseDocument.id)
+        )
+    ).scalar_one_or_none()
+    if claimed_id is None:
+        existing = await db.get(CaseDocument, doc_id)
+        if existing is None or existing.case_id != case.id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文档记录不存在")
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该文档已完成提交或已失效")
+    await db.commit()
 
+    doc = await db.get(CaseDocument, doc_id)
+    assert doc is not None
     storage = get_storage_service()
     try:
         raw_bytes = await storage.get_bytes(doc.quarantine_key)
     except StorageError as exc:
+        # Conditional revert: never overwrite a concurrently cancelled document back to uploading
+        await db.execute(
+            update(CaseDocument)
+            .where(
+                CaseDocument.id == doc_id,
+                CaseDocument.parse_status == DocumentParseStatus.VERIFYING.value,
+            )
+            .values(parse_status=DocumentParseStatus.UPLOADING.value)
+        )
+        await db.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="隔离区中未找到已上传文件，请重新上传",
@@ -143,9 +172,33 @@ async def direct_quarantine_upload(
     quarantine_key = f"quarantine/{case.tenant_id}/{case.id}/{doc_id}/upload.{safe_ext}"
     storage = get_storage_service()
     try:
+        # Skip redundant readback on short-lived quarantine staging; verify_quarantine_and_promote
+        # strictly verifies the final archived object against the original raw_bytes SHA-256.
         await storage.put_bytes(
-            quarantine_key, raw_bytes, content_type=file.content_type or "application/octet-stream"
+            quarantine_key,
+            raw_bytes,
+            content_type=file.content_type or "application/octet-stream",
+            verify=False,
         )
+    except StorageIntegrityError as exc:
+        await record_integrity_failure_audit(
+            db,
+            tenant_id=auth.tenant.id,
+            study_id=case.study_id,
+            site_id=case.site_id,
+            actor_user_id=auth.user.id,
+            actor_name=auth.user.full_name,
+            actor_role=auth.primary_role_label(),
+            screening_id=case.screening_id,
+            document_id=doc_id,
+            stage="quarantine_upload",
+            exc=exc,
+        )
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"上传完整性校验失败，请重试：{exc}",
+        ) from exc
     except StorageError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -402,12 +455,7 @@ async def get_document_page_image(
     if not doc.storage_key:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="原件尚未完成存储归档")
 
-    try:
-        raw_bytes = await fetch_verified_doc_bytes_cached(doc.storage_key)
-    except StorageError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"读取原件失败：{exc}"
-        ) from exc
+    raw_bytes = await load_verified_document_bytes(db, auth, case, doc, stage="read_page_image")
 
     try:
         jpeg_bytes = await asyncio.to_thread(
@@ -457,12 +505,7 @@ async def get_document_original_file(
     if not doc.storage_key:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="原件尚未完成存储归档")
 
-    try:
-        raw_bytes = await fetch_verified_doc_bytes_cached(doc.storage_key)
-    except StorageError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"读取原件失败：{exc}"
-        ) from exc
+    raw_bytes = await load_verified_document_bytes(db, auth, case, doc, stage="read_original_file")
 
     await record_audit_event(
         db,

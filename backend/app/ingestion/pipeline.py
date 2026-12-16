@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.service import record_audit_event
 from app.cases.models import (
     CaseDocument,
+    CaseWorkflowStatus,
     DocumentPage,
     DocumentParseStatus,
     PageQualityStatus,
@@ -26,11 +27,10 @@ from app.ingestion.overlap_dedup import assemble_paged_markdown, deduplicate_rol
 from app.ingestion.page_filter import evaluate_page_image
 from app.ingestion.state_guard import (
     claim_document_for_parsing,
-    is_case_deleting,
     mark_document_cancelled_if_leased,
     mark_document_failed_if_leased,
 )
-from app.ingestion.storage import get_storage_service
+from app.ingestion.storage import StorageIntegrityError, get_storage_service
 from app.ingestion.validator import strip_image_exif
 from app.privacy.models import PiiVaultEntry
 from app.privacy.redactor import redact_clinical_pages
@@ -196,13 +196,18 @@ async def process_document_ingestion(
     if skip_status is not None or lease is None:
         return skip_status or "missing"
 
-    case_id, storage_key, detected_ext, filename = (
+    case_id, storage_key, expected_sha256, detected_ext, filename = (
         lease.case_id,
         lease.storage_key,
+        lease.expected_sha256,
         lease.detected_extension,
         lease.filename,
     )
-    strict_pii, lease_updated_at = lease.strict_pii, lease.lease_updated_at
+    strict_pii, lease_updated_at, screening_id = (
+        lease.strict_pii,
+        lease.lease_updated_at,
+        lease.screening_id,
+    )
 
     await publish_case_event(
         case_id,
@@ -211,7 +216,7 @@ async def process_document_ingestion(
     )
 
     try:
-        raw_bytes = await storage.get_bytes(storage_key)
+        raw_bytes = await storage.get_bytes(storage_key, expected_sha256=expected_sha256)
         page_rows: list[dict[str, Any]] = []
         providers_used: set[str] = set()
 
@@ -386,15 +391,24 @@ async def process_document_ingestion(
             return await _finalize_cancelled(doc_id, case_id, lease_updated_at)
 
         async with AsyncSessionLocal() as db:
-            if await is_case_deleting(db, case_id):
+            # Lock parent ScreeningCase BEFORE child CaseDocument (matches DELETE /cases/{id})
+            case = (
+                await db.execute(
+                    select(ScreeningCase).where(ScreeningCase.id == case_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if (
+                case is None
+                or case.workflow_status == CaseWorkflowStatus.DELETING.value
+                or case.deleted_at is not None
+            ):
                 return "deleting"
             doc = (
                 await db.execute(
                     select(CaseDocument).where(CaseDocument.id == doc_id).with_for_update()
                 )
             ).scalar_one_or_none()
-            case = await db.get(ScreeningCase, case_id)
-            if doc is None or case is None:
+            if doc is None:
                 return "missing"
             if (
                 doc.parse_status != DocumentParseStatus.PARSING.value
@@ -473,7 +487,12 @@ async def process_document_ingestion(
     except Exception as exc:
         err_text = format_exc(exc)
         marked, final_status = await mark_document_failed_if_leased(
-            doc_id, case_id, lease_updated_at, err_text
+            doc_id,
+            case_id,
+            lease_updated_at,
+            err_text,
+            integrity_exc=exc if isinstance(exc, StorageIntegrityError) else None,
+            screening_id=screening_id,
         )
         if marked:
             await publish_case_event(

@@ -85,7 +85,10 @@ async def list_tenants(
         for row in (
             await db.execute(
                 select(ScreeningCase.tenant_id, func.count(ScreeningCase.id))
-                .where(ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value)
+                .where(
+                    ScreeningCase.deleted_at.is_(None),
+                    ScreeningCase.workflow_status != CaseWorkflowStatus.DELETING.value,
+                )
                 .group_by(ScreeningCase.tenant_id)
             )
         ).all()

@@ -290,7 +290,9 @@ function CasesDashboardInner() {
       const receipt = await purgeScreeningCaseApi(pendingDelete.backendId, deleteReason);
       await loadLiveCases(activeStudyId);
       setQueueNotice(
-        `已完成 ${removedId} 两阶段彻底删除（清零 COS ${receipt.purged_storage_objects} 个文件，已记录审计回执）`,
+        receipt.status === "soft_deleted"
+          ? `已软删除 ${removedId}（保留 ${receipt.retention_days ?? 30} 天内可由管理员恢复，到期后自动物理清理）`
+          : `已完成 ${removedId} 两阶段彻底删除（清零 COS ${receipt.purged_storage_objects} 个文件，已记录审计回执）`,
       );
       setPendingDelete(null);
       setDeleteReason("");
