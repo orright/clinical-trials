@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Any
 
 from arq import cron
@@ -21,10 +22,18 @@ async def ping_task(ctx: dict[str, Any]) -> str:
     return "pong"
 
 
-async def parse_document_task(ctx: dict[str, Any], document_id: str) -> str:
+async def parse_document_task(
+    ctx: dict[str, Any],
+    document_id: str,
+    expected_updated_at: str | None = None,
+) -> str:
     """ARQ background task running streaming quality filter, OCR/VLM, dedup, and PII redaction."""
     _ = ctx
-    return await process_document_ingestion(uuid.UUID(document_id))
+    parsed_expected = datetime.fromisoformat(expected_updated_at) if expected_updated_at else None
+    return await process_document_ingestion(
+        uuid.UUID(document_id),
+        expected_updated_at=parsed_expected,
+    )
 
 
 async def run_assessment_task(ctx: dict[str, Any], run_id: str) -> str:
@@ -61,4 +70,4 @@ class WorkerSettings:
     handle_signals = True
     max_jobs = 8
     job_timeout = 600
-    job_completion_wait = 600
+    job_completion_wait = 620

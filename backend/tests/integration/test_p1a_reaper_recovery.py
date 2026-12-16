@@ -11,7 +11,11 @@ from app.cases.models import CaseDocument, DocumentParseStatus, ScreeningCase
 from app.core.database import AsyncSessionLocal, engine
 from app.ingestion.storage import get_storage_service
 from app.main import app
-from app.worker_recovery import REAPER_TIMEOUT_MESSAGE, reap_stale_tasks
+from app.worker_recovery import (
+    REAPER_TIMEOUT_MESSAGE,
+    REAPER_UPLOAD_TIMEOUT_MESSAGE,
+    reap_stale_tasks,
+)
 from app.workflow_engine.models import AssessmentRun, AssessmentRunStatus
 from tests.integration._p1a_helpers import setup_p1a_case
 
@@ -153,11 +157,16 @@ async def test_reaper_recovers_stale_documents_respects_thresholds_and_allows_re
     assert result["reaped_documents"] >= 3
 
     async with AsyncSessionLocal() as db:
-        for stale_id in (stale_parsing_id, stale_verifying_id, stale_uploading_id):
-            row = await db.get(CaseDocument, stale_id)
+        parsing_row = await db.get(CaseDocument, stale_parsing_id)
+        assert parsing_row is not None
+        assert parsing_row.parse_status == DocumentParseStatus.FAILED.value
+        assert REAPER_TIMEOUT_MESSAGE in parsing_row.error_message
+
+        for no_storage_id in (stale_verifying_id, stale_uploading_id):
+            row = await db.get(CaseDocument, no_storage_id)
             assert row is not None
             assert row.parse_status == DocumentParseStatus.FAILED.value
-            assert REAPER_TIMEOUT_MESSAGE in row.error_message
+            assert REAPER_UPLOAD_TIMEOUT_MESSAGE in row.error_message
 
         fresh_up = await db.get(CaseDocument, fresh_uploading_id)
         fresh_pa = await db.get(CaseDocument, fresh_parsing_id)

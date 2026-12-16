@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
@@ -6,7 +7,7 @@ import pytest
 from arq import create_pool
 from arq.connections import RedisSettings
 from cryptography.exceptions import InvalidTag
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
@@ -18,6 +19,7 @@ from app.ingestion import pipeline
 from app.main import app
 from app.privacy.models import PiiVaultEntry
 from app.privacy.vault import decrypt_pii_mapping
+from app.workflow_engine import orchestrator
 from app.workflow_engine import router as wf_router
 from app.workflow_engine.models import AssessmentRun, AssessmentRunStatus, CriterionAssessment
 from app.workflow_engine.orchestrator import execute_assessment_run
@@ -210,10 +212,24 @@ async def test_enqueue_failure_compensates_document_and_run_to_retryable(
         assert run_ok.json()["status"] == "completed"
         assert run_ok.json()["run_number"] == 2
 
-        fake_pool = AsyncMock()
-        fake_pool.enqueue_job = AsyncMock(return_value=None)
-        fake_pool.aclose = AsyncMock(return_value=None)
+        # 3. Verify enqueue_job returning None on start_assessment_run compensates & returns 503
+        none_pool = AsyncMock()
+        none_pool.enqueue_job = AsyncMock(return_value=None)
+        none_pool.aclose = AsyncMock(return_value=None)
         monkeypatch.setattr(wf_router, "get_settings", lambda: _ProdSettings())
+        monkeypatch.setattr(wf_router, "create_pool", AsyncMock(return_value=none_pool))
+
+        run_none = await client.post(
+            f"/api/v1/cases/{case_id}/runs?sync=false",
+            headers={"Authorization": f"Bearer {tokens['cra']}"},
+            json={},
+        )
+        assert run_none.status_code == 503, run_none.text
+
+        # 4. Verify production assessment run enqueue succeeds with stable job_id assess:{run_id}
+        fake_pool = AsyncMock()
+        fake_pool.enqueue_job = AsyncMock(return_value=object())
+        fake_pool.aclose = AsyncMock(return_value=None)
         monkeypatch.setattr(wf_router, "create_pool", AsyncMock(return_value=fake_pool))
 
         run_prod = await client.post(
@@ -307,7 +323,10 @@ async def test_dispatch_parse_deduplicates_and_requeues_on_real_redis(
         await pool.zrem("arq:queue", job_id)
         await pool.set(f"arq:result:{job_id}", b"failed", ex=300)
 
-        await document_helpers.dispatch_parse(doc_id, BackgroundTasks(), sync=False)
+        # Lingering result with no arq:job must NOT silently drop; it raises 503
+        with pytest.raises(HTTPException) as exc_info:
+            await document_helpers.dispatch_parse(doc_id, BackgroundTasks(), sync=False)
+        assert exc_info.value.status_code == 503
         assert await pool.exists(f"arq:job:{job_id}") == 0
 
         await document_helpers.dispatch_parse(
@@ -323,3 +342,94 @@ async def test_dispatch_parse_deduplicates_and_requeues_on_real_redis(
         )
         await pool.zrem("arq:queue", job_id)
         await pool.aclose()
+
+
+async def test_concurrent_execute_assessment_run_and_zombie_exception_suppresses_sse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent execute_assessment_run claims once; zombie error after reap emits no SSE."""
+    ctx = await setup_p1a_case()
+    case_id = uuid.UUID(str(ctx["case_id"]))
+    tokens: dict[str, str] = ctx["tokens"]  # type: ignore[assignment]
+
+    # Seed one completed run for criteria_version_id, then create a queued run for concurrent claim
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r1 = await client.post(
+            f"/api/v1/cases/{case_id}/runs?sync=true",
+            headers={"Authorization": f"Bearer {tokens['cra']}"},
+            json={},
+        )
+        assert r1.status_code == 201
+        cv_id = uuid.UUID(r1.json()["criteria_version_id"])
+
+    async with AsyncSessionLocal() as db:
+        case = await db.get(ScreeningCase, case_id)
+        assert case is not None
+        queued_run = AssessmentRun(
+            tenant_id=case.tenant_id,
+            study_id=case.study_id,
+            site_id=case.site_id,
+            case_id=case.id,
+            run_number=2,
+            criteria_version_id=cv_id,
+            criteria_version_label="V1.0",
+            frozen_document_ids_jsonb=[str(ctx["baseline_doc_id"])],
+            status=AssessmentRunStatus.QUEUED.value,
+        )
+        db.add(queued_run)
+        await db.commit()
+        queued_run_id = queued_run.id
+
+    r_a, r_b = await asyncio.gather(
+        execute_assessment_run(queued_run_id),
+        execute_assessment_run(queued_run_id),
+    )
+    results = sorted([r_a, r_b])
+    assert results[0] == "completed"
+    assert results[1].startswith("skipped:")
+
+    # Zombie worker raises after reaper failed the run -> must NOT emit run_failed or overwrite err
+    async with AsyncSessionLocal() as db:
+        case = await db.get(ScreeningCase, case_id)
+        assert case is not None
+        zombie_run = AssessmentRun(
+            tenant_id=case.tenant_id,
+            study_id=case.study_id,
+            site_id=case.site_id,
+            case_id=case.id,
+            run_number=3,
+            criteria_version_id=cv_id,
+            criteria_version_label="V1.0",
+            frozen_document_ids_jsonb=[str(ctx["baseline_doc_id"])],
+            status=AssessmentRunStatus.QUEUED.value,
+        )
+        db.add(zombie_run)
+        await db.commit()
+        zombie_run_id = zombie_run.id
+
+    published: list[tuple[str, dict[str, object]]] = []
+
+    async def _capture_sse(_case_id: uuid.UUID, event: str, data: dict[str, object]) -> str:
+        published.append((event, data))
+        return "evt-1"
+
+    async def _reap_then_crash(*args: object, **kwargs: object) -> object:
+        async with AsyncSessionLocal() as db:
+            row = await db.get(AssessmentRun, zombie_run_id)
+            assert row is not None
+            row.status = AssessmentRunStatus.FAILED.value
+            row.error_message = "任务超时被系统回收，可重试"
+            await db.commit()
+        raise RuntimeError("late LLM error after reap")
+
+    monkeypatch.setattr(orchestrator, "publish_case_event", _capture_sse)
+    monkeypatch.setattr(orchestrator, "extract_clinical_facts", _reap_then_crash)
+
+    zombie_res = await execute_assessment_run(zombie_run_id)
+    assert zombie_res == "skipped:failed"
+    assert not any(ev == "run_failed" for ev, _ in published)
+    async with AsyncSessionLocal() as db:
+        row = await db.get(AssessmentRun, zombie_run_id)
+        assert row is not None
+        assert row.error_message == "任务超时被系统回收，可重试"

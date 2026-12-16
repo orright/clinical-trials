@@ -298,23 +298,30 @@ async def execute_assessment_run(run_id: uuid.UUID) -> str:
 
     except Exception as exc:
         err_text = format_exc(exc)
+        marked_failed = False
+        final_status = "missing"
         async with AsyncSessionLocal() as db:
             run = (
                 await db.execute(
                     select(AssessmentRun).where(AssessmentRun.id == run_id).with_for_update()
                 )
             ).scalar_one_or_none()
-            if run is not None and run.status in {
-                AssessmentRunStatus.QUEUED.value,
-                AssessmentRunStatus.RUNNING.value,
-            }:
-                run.status = AssessmentRunStatus.FAILED.value
-                run.error_message = err_text[:500]
-                run.completed_at = datetime.now(UTC)
-                await db.commit()
-        await publish_case_event(
-            case_id,
-            "run_failed",
-            {"run_id": str(run_id), "error": err_text[:200]},
-        )
-        return "failed"
+            if run is not None:
+                final_status = run.status
+                if run.status in {
+                    AssessmentRunStatus.QUEUED.value,
+                    AssessmentRunStatus.RUNNING.value,
+                }:
+                    run.status = AssessmentRunStatus.FAILED.value
+                    run.error_message = err_text[:500]
+                    run.completed_at = datetime.now(UTC)
+                    await db.commit()
+                    marked_failed = True
+        if marked_failed:
+            await publish_case_event(
+                case_id,
+                "run_failed",
+                {"run_id": str(run_id), "error": err_text[:200]},
+            )
+            return "failed"
+        return f"skipped:{final_status}"

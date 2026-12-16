@@ -273,11 +273,14 @@ async def start_assessment_run(
         pool: ArqRedis | None = None
         try:
             pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
-            await pool.enqueue_job(
+            job_id = f"assess:{run_id}"
+            job = await pool.enqueue_job(
                 "run_assessment_task",
                 str(run_id),
-                _job_id=f"assess:{run_id}",
+                _job_id=job_id,
             )
+            if job is None:
+                raise RuntimeError(f"ARQ 审核任务入队冲突（job_id={job_id}）")
         except Exception as exc:
             await mark_run_enqueue_failed(run_id, exc)
             raise HTTPException(

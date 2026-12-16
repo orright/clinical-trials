@@ -3,10 +3,12 @@ import os
 import re
 import time
 import uuid
+from datetime import datetime
 
 import pypdfium2 as pdfium
 from arq import create_pool
 from arq.connections import ArqRedis, RedisSettings
+from arq.constants import job_key_prefix
 from fastapi import BackgroundTasks, HTTPException, status
 from PIL import Image
 from sqlalchemy import select
@@ -29,6 +31,7 @@ from app.worker_recovery import (
     clear_arq_job_keys,
     close_arq_pool,
     mark_document_enqueue_failed,
+    next_monotonic_utc,
 )
 
 _RE_SAFE_EXT = re.compile(r"[^a-z0-9]")
@@ -157,15 +160,34 @@ async def load_active_case(
     return case
 
 
+async def lock_case_document(
+    db: AsyncSession,
+    case_id: uuid.UUID,
+    doc_id: uuid.UUID,
+) -> CaseDocument:
+    """Lock a CaseDocument row FOR UPDATE within its parent case, raising 404 if missing."""
+    doc = (
+        await db.execute(
+            select(CaseDocument)
+            .where(CaseDocument.id == doc_id, CaseDocument.case_id == case_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文档记录不存在")
+    return doc
+
+
 async def dispatch_parse(
     doc_id: uuid.UUID,
     background_tasks: BackgroundTasks,
     *,
     sync: bool,
     force_requeue: bool = False,
+    expected_updated_at: datetime | None = None,
 ) -> None:
     if sync:
-        await process_document_ingestion(doc_id)
+        await process_document_ingestion(doc_id, expected_updated_at=expected_updated_at)
         return
     settings = get_settings()
     if settings.app_env == "production":
@@ -175,9 +197,21 @@ async def dispatch_parse(
             pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
             if force_requeue:
                 await clear_arq_job_keys(pool, job_id)
-            await pool.enqueue_job("parse_document_task", str(doc_id), _job_id=job_id)
+            if expected_updated_at is not None:
+                job = await pool.enqueue_job(
+                    "parse_document_task",
+                    str(doc_id),
+                    expected_updated_at.isoformat(),
+                    _job_id=job_id,
+                )
+            else:
+                job = await pool.enqueue_job("parse_document_task", str(doc_id), _job_id=job_id)
+            if job is None and (
+                force_requeue or not await pool.exists(f"{job_key_prefix}{job_id}")
+            ):
+                raise RuntimeError(f"ARQ 入队冲突或被残留结果阻塞（job_id={job_id}）")
         except Exception as exc:
-            await mark_document_enqueue_failed(doc_id, exc)
+            await mark_document_enqueue_failed(doc_id, exc, expected_updated_at=expected_updated_at)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="文档解析任务入队失败，请稍后点击重试",
@@ -185,7 +219,7 @@ async def dispatch_parse(
         finally:
             await close_arq_pool(pool)
         return
-    background_tasks.add_task(process_document_ingestion, doc_id)
+    background_tasks.add_task(process_document_ingestion, doc_id, expected_updated_at)
 
 
 async def verify_quarantine_and_promote(
@@ -194,7 +228,7 @@ async def verify_quarantine_and_promote(
     case: ScreeningCase,
     doc: CaseDocument,
     raw_bytes: bytes,
-) -> None:
+) -> datetime:
     """Validate real magic bytes, page limits, SHA-256 dedup, and promote quarantine -> verified."""
     storage = get_storage_service()
     doc.parse_status = DocumentParseStatus.VERIFYING.value
@@ -245,6 +279,8 @@ async def verify_quarantine_and_promote(
             detail=f"对象存储转存失败，请重试：{exc}",
         ) from exc
 
+    await db.refresh(doc, ["updated_at"])
+    expected_updated_at = next_monotonic_utc(doc.updated_at)
     doc.detected_extension = meta.detected_extension
     doc.mime_type = meta.mime_type
     doc.file_size_bytes = meta.file_size_bytes
@@ -253,6 +289,7 @@ async def verify_quarantine_and_promote(
     doc.storage_key = verified_key
     doc.parse_status = DocumentParseStatus.PARSING.value
     doc.error_message = ""
+    doc.updated_at = expected_updated_at
 
     await record_audit_event(
         db,
@@ -268,3 +305,4 @@ async def verify_quarantine_and_promote(
         detail=f"类型={meta.detected_extension}，页数={meta.page_count}，SHA256={meta.sha256_hash[:12]}",
     )
     await db.commit()
+    return expected_updated_at

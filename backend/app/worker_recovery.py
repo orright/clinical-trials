@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 from arq.connections import ArqRedis
 from arq.constants import (
     default_queue_name,
-    in_progress_key_prefix,
     job_key_prefix,
     result_key_prefix,
     retry_key_prefix,
@@ -28,6 +27,16 @@ from app.workflow_engine.models import AssessmentRun, AssessmentRunStatus
 logger = logging.getLogger(__name__)
 
 REAPER_TIMEOUT_MESSAGE = "任务超时被系统回收，可重试"
+REAPER_UPLOAD_TIMEOUT_MESSAGE = "上传超时被系统回收，请重新上传"
+DEFAULT_REAPER_BATCH_LIMIT = 200
+
+
+def next_monotonic_utc(previous: datetime | None, now: datetime | None = None) -> datetime:
+    """Return a UTC timestamp strictly greater than previous for optimistic fencing."""
+    ref = now or datetime.now(UTC)
+    if previous is not None and ref <= previous:
+        return previous + timedelta(microseconds=1)
+    return ref
 
 
 async def close_arq_pool(pool: ArqRedis | None) -> None:
@@ -38,18 +47,24 @@ async def close_arq_pool(pool: ArqRedis | None) -> None:
 
 
 async def clear_arq_job_keys(pool: ArqRedis, job_id: str) -> None:
-    """Remove stale ARQ keys for a deterministic job_id before explicit user retry."""
-    await pool.delete(
-        f"{job_key_prefix}{job_id}",
-        f"{result_key_prefix}{job_id}",
-        f"{in_progress_key_prefix}{job_id}",
-        f"{retry_key_prefix}{job_id}",
-    )
-    await pool.zrem(default_queue_name, job_id)
+    """Atomically remove stale ARQ job/result/retry/queue entries without touching in-progress."""
+    async with pool.pipeline(transaction=True) as pipe:
+        pipe.delete(
+            f"{job_key_prefix}{job_id}",
+            f"{result_key_prefix}{job_id}",
+            f"{retry_key_prefix}{job_id}",
+        )
+        pipe.zrem(default_queue_name, job_id)
+        await pipe.execute()
 
 
-async def mark_document_enqueue_failed(doc_id: uuid.UUID, exc: Exception) -> None:
-    """Compensate a committed document row back to retryable FAILED when ARQ enqueue fails."""
+async def mark_document_enqueue_failed(
+    doc_id: uuid.UUID,
+    exc: Exception,
+    *,
+    expected_updated_at: datetime | None = None,
+) -> bool:
+    """Compensate a committed PARSING document back to FAILED only if generation still matches."""
     now = datetime.now(UTC)
     err_detail = f"任务入队失败，可重试：{format_exc(exc)}"[:500]
     async with AsyncSessionLocal() as db:
@@ -58,18 +73,16 @@ async def mark_document_enqueue_failed(doc_id: uuid.UUID, exc: Exception) -> Non
                 select(CaseDocument).where(CaseDocument.id == doc_id).with_for_update()
             )
         ).scalar_one_or_none()
-        if doc is None or doc.parse_status not in {
-            DocumentParseStatus.UPLOADING.value,
-            DocumentParseStatus.VERIFYING.value,
-            DocumentParseStatus.PARSING.value,
-        }:
-            return
+        if doc is None or doc.parse_status != DocumentParseStatus.PARSING.value:
+            return False
+        if expected_updated_at is not None and doc.updated_at != expected_updated_at:
+            return False
         case = await db.get(ScreeningCase, doc.case_id)
         screening_id = case.screening_id if case is not None else str(doc.case_id)
         prev_status = doc.parse_status
         doc.parse_status = DocumentParseStatus.FAILED.value
         doc.error_message = err_detail
-        doc.updated_at = now
+        doc.updated_at = next_monotonic_utc(doc.updated_at, now)
         await record_audit_event(
             db,
             tenant_id=doc.tenant_id,
@@ -89,9 +102,10 @@ async def mark_document_enqueue_failed(doc_id: uuid.UUID, exc: Exception) -> Non
             },
         )
         await db.commit()
+        return True
 
 
-async def mark_run_enqueue_failed(run_id: uuid.UUID, exc: Exception) -> None:
+async def mark_run_enqueue_failed(run_id: uuid.UUID, exc: Exception) -> bool:
     """Compensate a committed queued run back to FAILED (releasing uq_active_assessment_run)."""
     now = datetime.now(UTC)
     err_detail = f"任务入队失败，可重试：{format_exc(exc)}"[:500]
@@ -102,7 +116,7 @@ async def mark_run_enqueue_failed(run_id: uuid.UUID, exc: Exception) -> None:
             )
         ).scalar_one_or_none()
         if run is None or run.status != AssessmentRunStatus.QUEUED.value:
-            return
+            return False
         case = await db.get(ScreeningCase, run.case_id)
         screening_id = case.screening_id if case is not None else str(run.case_id)
         run.status = AssessmentRunStatus.FAILED.value
@@ -128,19 +142,16 @@ async def mark_run_enqueue_failed(run_id: uuid.UUID, exc: Exception) -> None:
             },
         )
         await db.commit()
+        return True
 
 
-async def reap_stale_tasks(now: datetime | None = None) -> dict[str, int]:
-    """Reclaim timed-out documents and assessment runs so stuck jobs become retryable."""
-    ref_now = now or datetime.now(UTC)
-    settings = get_settings()
-    parse_cutoff = ref_now - timedelta(minutes=settings.reaper_document_parse_timeout_minutes)
-    upload_cutoff = ref_now - timedelta(hours=settings.reaper_document_upload_timeout_hours)
-    run_cutoff = ref_now - timedelta(minutes=settings.reaper_assessment_run_timeout_minutes)
-
-    reaped_doc_events: list[tuple[uuid.UUID, uuid.UUID]] = []
-    reaped_run_events: list[tuple[uuid.UUID, uuid.UUID]] = []
-
+async def _reap_stale_documents(
+    ref_now: datetime,
+    parse_cutoff: datetime,
+    upload_cutoff: datetime,
+    batch_limit: int,
+) -> list[tuple[uuid.UUID, uuid.UUID, str]]:
+    reaped: list[tuple[uuid.UUID, uuid.UUID, str]] = []
     async with AsyncSessionLocal() as db:
         stale_docs = list(
             (
@@ -163,6 +174,8 @@ async def reap_stale_tasks(now: datetime | None = None) -> dict[str, int]:
                             ),
                         )
                     )
+                    .order_by(CaseDocument.updated_at.asc())
+                    .limit(batch_limit)
                     .with_for_update(skip_locked=True)
                 )
             )
@@ -171,33 +184,52 @@ async def reap_stale_tasks(now: datetime | None = None) -> dict[str, int]:
         )
 
         for doc in stale_docs:
-            case = await db.get(ScreeningCase, doc.case_id)
-            if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
-                continue
-            prev_status = doc.parse_status
-            doc.parse_status = DocumentParseStatus.FAILED.value
-            doc.error_message = REAPER_TIMEOUT_MESSAGE
-            doc.updated_at = ref_now
-            await record_audit_event(
-                db,
-                tenant_id=doc.tenant_id,
-                study_id=doc.study_id,
-                site_id=doc.site_id,
-                actor_user_id=None,
-                actor_name="后台任务回收器",
-                actor_role="系统维护",
-                action_code="DOCUMENT_PARSE_REAPED",
-                action_label="超时回收卡死文档任务",
-                target_label=f"{case.screening_id} · {doc.original_filename}",
-                detail=f"文档停留于 {prev_status} 状态超过阈值，已置为 failed（可重试）",
-                extra={
-                    "document_id": str(doc.id),
-                    "case_id": str(doc.case_id),
-                    "previous_status": prev_status,
-                },
-            )
-            reaped_doc_events.append((doc.case_id, doc.id))
+            try:
+                async with db.begin_nested():
+                    case = await db.get(ScreeningCase, doc.case_id)
+                    if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
+                        continue
+                    prev_status = doc.parse_status
+                    msg = (
+                        REAPER_TIMEOUT_MESSAGE if doc.storage_key else REAPER_UPLOAD_TIMEOUT_MESSAGE
+                    )
+                    doc.parse_status = DocumentParseStatus.FAILED.value
+                    doc.error_message = msg
+                    doc.updated_at = next_monotonic_utc(doc.updated_at, ref_now)
+                    await record_audit_event(
+                        db,
+                        tenant_id=doc.tenant_id,
+                        study_id=doc.study_id,
+                        site_id=doc.site_id,
+                        actor_user_id=None,
+                        actor_name="后台任务回收器",
+                        actor_role="系统维护",
+                        action_code="DOCUMENT_PARSE_REAPED",
+                        action_label="超时回收卡死文档任务",
+                        target_label=f"{case.screening_id} · {doc.original_filename}",
+                        detail=f"文档停留于 {prev_status} 状态超过阈值，已置为 failed（{msg}）",
+                        extra={
+                            "document_id": str(doc.id),
+                            "case_id": str(doc.case_id),
+                            "previous_status": prev_status,
+                        },
+                    )
+                    reaped.append((doc.case_id, doc.id, msg))
+            except Exception:
+                logger.warning("Failed to reap stale document %s", doc.id, exc_info=True)
 
+        if reaped:
+            await db.commit()
+    return reaped
+
+
+async def _reap_stale_runs(
+    ref_now: datetime,
+    run_cutoff: datetime,
+    batch_limit: int,
+) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    reaped: list[tuple[uuid.UUID, uuid.UUID]] = []
+    async with AsyncSessionLocal() as db:
         run_last_activity = func.coalesce(AssessmentRun.started_at, AssessmentRun.created_at)
         stale_runs = list(
             (
@@ -212,6 +244,8 @@ async def reap_stale_tasks(now: datetime | None = None) -> dict[str, int]:
                         ),
                         run_last_activity < run_cutoff,
                     )
+                    .order_by(run_last_activity.asc())
+                    .limit(batch_limit)
                     .with_for_update(skip_locked=True)
                 )
             )
@@ -220,47 +254,70 @@ async def reap_stale_tasks(now: datetime | None = None) -> dict[str, int]:
         )
 
         for run in stale_runs:
-            case = await db.get(ScreeningCase, run.case_id)
-            if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
-                continue
-            prev_status = run.status
-            run.status = AssessmentRunStatus.FAILED.value
-            run.error_message = REAPER_TIMEOUT_MESSAGE
-            run.completed_at = ref_now
-            if case.active_run_id == run.id:
-                case.active_run_id = None
-            await record_audit_event(
-                db,
-                tenant_id=run.tenant_id,
-                study_id=run.study_id,
-                site_id=run.site_id,
-                actor_user_id=None,
-                actor_name="后台任务回收器",
-                actor_role="系统维护",
-                action_code="ASSESSMENT_RUN_REAPED",
-                action_label="超时回收卡死审核任务",
-                target_label=f"{case.screening_id} · Run v{run.run_number}",
-                detail=(
-                    f"审核任务停留于 {prev_status} 状态超过阈值，"
-                    "已置为 failed 并释放活动 run 占位（可重新发起审核）"
-                ),
-                extra={
-                    "run_id": str(run.id),
-                    "case_id": str(run.case_id),
-                    "previous_status": prev_status,
-                },
-            )
-            reaped_run_events.append((run.case_id, run.id))
+            try:
+                async with db.begin_nested():
+                    case = await db.get(ScreeningCase, run.case_id)
+                    if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
+                        continue
+                    prev_status = run.status
+                    run.status = AssessmentRunStatus.FAILED.value
+                    run.error_message = REAPER_TIMEOUT_MESSAGE
+                    run.completed_at = ref_now
+                    if case.active_run_id == run.id:
+                        case.active_run_id = None
+                    await record_audit_event(
+                        db,
+                        tenant_id=run.tenant_id,
+                        study_id=run.study_id,
+                        site_id=run.site_id,
+                        actor_user_id=None,
+                        actor_name="后台任务回收器",
+                        actor_role="系统维护",
+                        action_code="ASSESSMENT_RUN_REAPED",
+                        action_label="超时回收卡死审核任务",
+                        target_label=f"{case.screening_id} · Run v{run.run_number}",
+                        detail=(
+                            f"审核任务停留于 {prev_status} 状态超过阈值，"
+                            "已置为 failed 并释放活动 run 占位（可重新发起审核）"
+                        ),
+                        extra={
+                            "run_id": str(run.id),
+                            "case_id": str(run.case_id),
+                            "previous_status": prev_status,
+                        },
+                    )
+                    reaped.append((run.case_id, run.id))
+            except Exception:
+                logger.warning("Failed to reap stale run %s", run.id, exc_info=True)
 
-        if reaped_doc_events or reaped_run_events:
+        if reaped:
             await db.commit()
+    return reaped
 
-    for case_id, doc_id in reaped_doc_events:
+
+async def reap_stale_tasks(
+    now: datetime | None = None,
+    *,
+    batch_limit: int = DEFAULT_REAPER_BATCH_LIMIT,
+) -> dict[str, int]:
+    """Reclaim timed-out documents and assessment runs in isolated bounded transactions."""
+    ref_now = now or datetime.now(UTC)
+    settings = get_settings()
+    parse_cutoff = ref_now - timedelta(minutes=settings.reaper_document_parse_timeout_minutes)
+    upload_cutoff = ref_now - timedelta(hours=settings.reaper_document_upload_timeout_hours)
+    run_cutoff = ref_now - timedelta(minutes=settings.reaper_assessment_run_timeout_minutes)
+
+    reaped_doc_events = await _reap_stale_documents(
+        ref_now, parse_cutoff, upload_cutoff, batch_limit
+    )
+    reaped_run_events = await _reap_stale_runs(ref_now, run_cutoff, batch_limit)
+
+    for case_id, doc_id, err_msg in reaped_doc_events:
         try:
             await publish_case_event(
                 case_id,
                 "document_failed",
-                {"document_id": str(doc_id), "error": REAPER_TIMEOUT_MESSAGE},
+                {"document_id": str(doc_id), "error": err_msg},
             )
         except Exception:
             logger.warning("Failed to publish SSE for reaped document %s", doc_id, exc_info=True)

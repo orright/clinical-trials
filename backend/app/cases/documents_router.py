@@ -23,6 +23,7 @@ from app.cases.document_helpers import (
     extract_safe_ext,
     fetch_verified_doc_bytes_cached,
     load_active_case,
+    lock_case_document,
     render_source_page_jpeg,
     sanitize_filename,
     verify_quarantine_and_promote,
@@ -45,6 +46,7 @@ from app.ingestion.events import clear_document_cancelled, mark_document_cancell
 from app.ingestion.pipeline import _refresh_case_privacy_and_demographics
 from app.ingestion.storage import StorageError, get_storage_service
 from app.projects.models import Study, StudyRole
+from app.worker_recovery import next_monotonic_utc
 
 router = APIRouter(prefix="/cases/{case_id}/documents", tags=["case-documents"])
 
@@ -101,9 +103,7 @@ async def complete_quarantine_upload(
     db: AsyncSession = Depends(get_db),
 ) -> DocumentOut:
     case = await load_active_case(db, auth, case_id, allowed_roles=_UPLOAD_ROLES)
-    doc = await db.get(CaseDocument, doc_id)
-    if doc is None or doc.case_id != case.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文档记录不存在")
+    doc = await lock_case_document(db, case.id, doc_id)
     if doc.parse_status != DocumentParseStatus.UPLOADING.value:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该文档已完成提交或已失效")
 
@@ -116,8 +116,10 @@ async def complete_quarantine_upload(
             detail="隔离区中未找到已上传文件，请重新上传",
         ) from exc
 
-    await verify_quarantine_and_promote(db, auth, case, doc, raw_bytes)
-    await dispatch_parse(doc.id, background_tasks, sync=sync)
+    expected_updated_at = await verify_quarantine_and_promote(db, auth, case, doc, raw_bytes)
+    await dispatch_parse(
+        doc.id, background_tasks, sync=sync, expected_updated_at=expected_updated_at
+    )
     await db.refresh(doc)
     return _to_doc_out(doc)
 
@@ -165,8 +167,10 @@ async def direct_quarantine_upload(
     db.add(doc)
     await db.flush()
 
-    await verify_quarantine_and_promote(db, auth, case, doc, raw_bytes)
-    await dispatch_parse(doc.id, background_tasks, sync=sync)
+    expected_updated_at = await verify_quarantine_and_promote(db, auth, case, doc, raw_bytes)
+    await dispatch_parse(
+        doc.id, background_tasks, sync=sync, expected_updated_at=expected_updated_at
+    )
     await db.refresh(doc)
     return _to_doc_out(doc)
 
@@ -180,9 +184,7 @@ async def cancel_document_parse(
 ) -> DocumentOut:
     """Cancel an in-flight document parse without mutating Case.workflow_status."""
     case = await load_active_case(db, auth, case_id, allowed_roles=_UPLOAD_ROLES)
-    doc = await db.get(CaseDocument, doc_id)
-    if doc is None or doc.case_id != case.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文档记录不存在")
+    doc = await lock_case_document(db, case.id, doc_id)
 
     await mark_document_cancelled(case.id, doc.id)
     if doc.parse_status in {
@@ -191,6 +193,7 @@ async def cancel_document_parse(
         DocumentParseStatus.PARSING.value,
     }:
         doc.parse_status = DocumentParseStatus.CANCELLED.value
+        doc.updated_at = next_monotonic_utc(doc.updated_at)
         await record_audit_event(
             db,
             tenant_id=auth.tenant.id,
@@ -220,9 +223,7 @@ async def retry_document_parse(
 ) -> DocumentOut:
     """Re-run OCR & redaction for a failed or cancelled document stored in verified S3/COS."""
     case = await load_active_case(db, auth, case_id, allowed_roles=_UPLOAD_ROLES)
-    doc = await db.get(CaseDocument, doc_id)
-    if doc is None or doc.case_id != case.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文档记录不存在")
+    doc = await lock_case_document(db, case.id, doc_id)
     if not doc.storage_key:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="该文档尚未完成上传转存，请重新上传原件"
@@ -236,8 +237,10 @@ async def retry_document_parse(
         )
 
     await clear_document_cancelled(case.id, doc.id)
+    expected_updated_at = next_monotonic_utc(doc.updated_at)
     doc.parse_status = DocumentParseStatus.PARSING.value
     doc.error_message = ""
+    doc.updated_at = expected_updated_at
     await record_audit_event(
         db,
         tenant_id=auth.tenant.id,
@@ -252,7 +255,13 @@ async def retry_document_parse(
         detail="已清除取消标记并重新触发解析与脱敏流水线",
     )
     await db.commit()
-    await dispatch_parse(doc.id, background_tasks, sync=sync, force_requeue=True)
+    await dispatch_parse(
+        doc.id,
+        background_tasks,
+        sync=sync,
+        force_requeue=True,
+        expected_updated_at=expected_updated_at,
+    )
     await db.refresh(doc)
     return _to_doc_out(doc)
 

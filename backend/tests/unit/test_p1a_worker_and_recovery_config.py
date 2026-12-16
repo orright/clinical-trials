@@ -67,6 +67,10 @@ def test_reaper_timeout_config_defaults_and_overrides() -> None:
 
     with pytest.raises(ValueError, match=">= 1"):
         Settings(reaper_document_parse_timeout_minutes=0)
+    with pytest.raises(ValueError, match=">= 1"):
+        Settings(reaper_assessment_run_timeout_minutes=0)
+    with pytest.raises(ValueError, match=">= 1"):
+        Settings(reaper_document_upload_timeout_hours=0)
 
 
 def test_worker_settings_has_reaper_cron_and_graceful_shutdown() -> None:
@@ -89,7 +93,8 @@ def test_worker_settings_has_reaper_cron_and_graceful_shutdown() -> None:
 
     assert getattr(WorkerSettings, "handle_signals", True) is True
     job_completion_wait = getattr(WorkerSettings, "job_completion_wait", 0)
-    assert job_completion_wait >= WorkerSettings.job_timeout
+    assert job_completion_wait == 620
+    assert job_completion_wait > WorkerSettings.job_timeout
 
 
 def test_compose_worker_stop_grace_period_exceeds_job_timeout() -> None:
@@ -105,9 +110,22 @@ def test_compose_worker_stop_grace_period_exceeds_job_timeout() -> None:
         )
 
 
-async def test_worker_graceful_signal_stops_picking_and_waits_for_inflight_task() -> None:
-    worker = create_worker(dict(WorkerSettings.__dict__), handle_signals=False)
-    assert worker._job_completion_wait >= WorkerSettings.job_timeout
+async def test_worker_graceful_signal_stops_picking_and_waits_for_inflight_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registered: dict[signal.Signals, tuple[object, tuple[object, ...]]] = {}
+    loop = asyncio.get_running_loop()
+
+    def _capture_handler(sig: signal.Signals, callback: object, *args: object) -> None:
+        registered[sig] = (callback, args)
+
+    monkeypatch.setattr(loop, "add_signal_handler", _capture_handler)
+    worker = create_worker(dict(WorkerSettings.__dict__), handle_signals=True)
+    assert worker._job_completion_wait == 620
+    assert signal.SIGTERM in registered
+    assert signal.SIGINT in registered
+    term_cb = registered[signal.SIGTERM][0]
+    assert getattr(term_cb, "func", None) == worker.handle_sig_wait_for_completion
 
     finished = asyncio.Event()
     started = asyncio.Event()
@@ -121,12 +139,18 @@ async def test_worker_graceful_signal_stops_picking_and_waits_for_inflight_task(
     worker.tasks["inflight-1"] = task
     await started.wait()
 
+    wait_done = asyncio.Event()
+    worker.on_stop = lambda _sig: wait_done.set()
+
     worker.handle_sig_wait_for_completion(signal.SIGTERM)
     assert worker.allow_pick_jobs is False
 
     await asyncio.wait_for(finished.wait(), timeout=2.0)
     assert finished.is_set()
     assert not task.cancelled()
+    # Remove completed task so _wait_for_tasks_to_complete exits cleanly without dangling wait
+    worker.tasks.pop("inflight-1", None)
+    await asyncio.wait_for(wait_done.wait(), timeout=2.0)
 
 
 async def test_dispatch_parse_uses_stable_job_id_and_retry_clears_stale_keys(
@@ -135,9 +159,21 @@ async def test_dispatch_parse_uses_stable_job_id_and_retry_clears_stale_keys(
     from app.cases import document_helpers
 
     fake_pool = AsyncMock(spec=ArqRedis)
-    fake_pool.enqueue_job = AsyncMock(return_value=None)
-    fake_pool.delete = AsyncMock(return_value=1)
-    fake_pool.zrem = AsyncMock(return_value=1)
+    fake_pool.enqueue_job = AsyncMock(return_value=object())
+    fake_pipe = AsyncMock()
+    fake_pipe.__aenter__ = AsyncMock(return_value=fake_pipe)
+    fake_pipe.__aexit__ = AsyncMock(return_value=None)
+    fake_pipe.delete = lambda *args: fake_pipe
+    fake_pipe.zrem = lambda *args: fake_pipe
+    fake_pipe.execute = AsyncMock(return_value=[1, 1])
+    deleted_keys: list[tuple[object, ...]] = []
+
+    def _record_delete(*keys: object) -> object:
+        deleted_keys.append(keys)
+        return fake_pipe
+
+    fake_pipe.delete = _record_delete
+    fake_pool.pipeline = lambda transaction=True: fake_pipe
     fake_pool.aclose = AsyncMock(return_value=None)
 
     class _ProdSettings:
@@ -154,12 +190,17 @@ async def test_dispatch_parse_uses_stable_job_id_and_retry_clears_stale_keys(
         str(doc_id),
         _job_id=f"parse:{doc_id}",
     )
-    fake_pool.delete.assert_not_awaited()
+    assert deleted_keys == []
 
-    # Explicit retry must clear stale ARQ keys before re-enqueuing the same stable job_id
+    # Explicit retry must atomically clear stale ARQ keys (NEVER arq:in-progress) before re-enqueue
     fake_pool.enqueue_job.reset_mock()
     await document_helpers.dispatch_parse(doc_id, BackgroundTasks(), sync=False, force_requeue=True)
-    fake_pool.delete.assert_awaited()
+    fake_pipe.execute.assert_awaited_once()
+    assert deleted_keys, "Expected atomic pipeline delete on force_requeue"
+    flat_deleted = {str(k) for group in deleted_keys for k in group}
+    assert f"arq:result:parse:{doc_id}" in flat_deleted
+    assert f"arq:job:parse:{doc_id}" in flat_deleted
+    assert f"arq:in-progress:parse:{doc_id}" not in flat_deleted
     fake_pool.enqueue_job.assert_awaited_once_with(
         "parse_document_task",
         str(doc_id),
