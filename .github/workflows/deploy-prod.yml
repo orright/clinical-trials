@@ -1,0 +1,111 @@
+name: Deploy Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Git branch to deploy on the production server"
+        required: false
+        default: "main"
+        type: string
+      skip_migrate:
+        description: "Skip Alembic database migration (upgrade head)"
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Production (crassistant.com)
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://crassistant.com
+
+    steps:
+      - name: Check production SSH secrets
+        id: check_secrets
+        env:
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+        run: |
+          missing=()
+          [[ -z "${PROD_SSH_HOST}" ]] && missing+=("PROD_SSH_HOST")
+          [[ -z "${PROD_SSH_USER}" ]] && missing+=("PROD_SSH_USER")
+          [[ -z "${PROD_SSH_KEY}" ]] && missing+=("PROD_SSH_KEY")
+
+          if (( ${#missing[@]} > 0 )); then
+            msg="Missing GitHub Secrets: ${missing[*]}. Configure them in Settings -> Secrets and variables -> Actions."
+            echo "ready=false" >> "${GITHUB_OUTPUT}"
+            if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+              echo "::error::${msg}"
+              exit 1
+            fi
+            echo "::notice::${msg} Skipping automatic production deploy on push to main."
+            echo "### Production Deploy Skipped" >> "${GITHUB_STEP_SUMMARY}"
+            echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          echo "ready=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Run remote deploy script via SSH
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_SSH_PORT: ${{ secrets.PROD_SSH_PORT }}
+          PROD_APP_DIR: ${{ secrets.PROD_APP_DIR }}
+          PROD_SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
+          DEPLOY_BRANCH: ${{ inputs.branch || 'main' }}
+          SKIP_MIGRATE: ${{ inputs.skip_migrate == true && '1' || '0' }}
+        run: |
+          set -Eeuo pipefail
+
+          SSH_PORT="${PROD_SSH_PORT:-22}"
+          APP_DIR="${PROD_APP_DIR:-/opt/cra-ssistant}"
+          KEY_PATH="${RUNNER_TEMP}/prod_deploy_key"
+          KNOWN_HOSTS_PATH="${RUNNER_TEMP}/prod_known_hosts"
+
+          umask 077
+          printf '%s\n' "${PROD_SSH_KEY}" > "${KEY_PATH}"
+
+          if [[ -n "${PROD_SSH_KNOWN_HOSTS}" ]]; then
+            printf '%s\n' "${PROD_SSH_KNOWN_HOSTS}" > "${KNOWN_HOSTS_PATH}"
+          else
+            ssh-keyscan -p "${SSH_PORT}" -H "${PROD_SSH_HOST}" > "${KNOWN_HOSTS_PATH}"
+          fi
+
+          ssh \
+            -i "${KEY_PATH}" \
+            -p "${SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="${KNOWN_HOSTS_PATH}" \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=20 \
+            "${PROD_SSH_USER}@${PROD_SSH_HOST}" \
+            "bash -lc 'cd \"${APP_DIR}\" && DEPLOY_BRANCH=\"${DEPLOY_BRANCH}\" SKIP_MIGRATE=\"${SKIP_MIGRATE}\" ./infra/deploy.sh'"
+
+      - name: Verify public HTTPS health endpoint
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          HEALTH_URL: ${{ secrets.PROD_HEALTHCHECK_URL }}
+        run: |
+          TARGET_URL="${HEALTH_URL:-https://crassistant.com/api/v1/health}"
+          echo "Checking public health endpoint: ${TARGET_URL}"
+          curl -fsS --retry 5 --retry-delay 3 --max-time 10 "${TARGET_URL}"
+          echo ""
+
+      - name: Clean up temporary SSH credentials
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/prod_deploy_key" "${RUNNER_TEMP}/prod_known_hosts"

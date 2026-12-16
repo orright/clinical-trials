@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql+asyncpg://crassistant:crassistant_dev_pw@localhost:5432/crassistant"
     )
+    # Optional direct (non-pooled) Neon Postgres URL used by Alembic migrations.
+    # Falls back to DATABASE_URL when unset.
+    database_url_unpooled: str = ""
     redis_url: str = "redis://localhost:6379/0"
 
     storage_provider: Literal["cos", "s3"] = "cos"
@@ -66,7 +69,9 @@ class Settings(BaseSettings):
         if self.app_env == "production":
             if self.jwt_secret_key.startswith("dev-only") or len(self.jwt_secret_key) < 32:
                 raise ValueError("JWT_SECRET_KEY must be a strong 32+ char secret in production")
-            if self.pii_encryption_key.startswith("dev-only"):
+            if not self.pii_encryption_key.strip() or self.pii_encryption_key.startswith(
+                "dev-only"
+            ):
                 raise ValueError("PII_ENCRYPTION_KEY must be explicitly configured in production")
             if self.storage_provider == "cos" and not (
                 self.cos_bucket and self.cos_secret_id and self.cos_secret_key
@@ -127,6 +132,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+
+    @property
+    def migration_database_url(self) -> str:
+        return self.database_url_unpooled.strip() or self.database_url
 
     @property
     def allowed_ai_hosts(self) -> set[str]:
