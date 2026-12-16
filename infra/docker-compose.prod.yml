@@ -73,6 +73,7 @@ services:
         PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-mirrors.aliyun.com}
     image: cra-ssistant-worker:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    stop_grace_period: 660s
     env_file:
       - path: ./.env.prod
         required: false

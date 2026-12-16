@@ -1,6 +1,7 @@
 import asyncio
 import io
 import uuid
+from datetime import datetime
 from typing import Any
 
 import docx
@@ -13,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.service import record_audit_event
 from app.cases.models import (
     CaseDocument,
-    CaseWorkflowStatus,
     DocumentPage,
     DocumentParseStatus,
     PageQualityStatus,
@@ -24,19 +24,18 @@ from app.ingestion.events import is_cancelled, publish_case_event
 from app.ingestion.ocr_providers import classify_document_category, format_exc, run_page_ocr
 from app.ingestion.overlap_dedup import assemble_paged_markdown, deduplicate_rolling_pages
 from app.ingestion.page_filter import evaluate_page_image
+from app.ingestion.state_guard import (
+    claim_document_for_parsing,
+    is_case_deleting,
+    mark_document_cancelled_if_leased,
+    mark_document_failed_if_leased,
+)
 from app.ingestion.storage import get_storage_service
 from app.ingestion.validator import strip_image_exif
 from app.privacy.models import PiiVaultEntry
 from app.privacy.redactor import redact_clinical_pages
 from app.privacy.vault import decrypt_pii_mapping, encrypt_pii_mapping
-from app.projects.models import Study
-
-
-async def _is_case_deleting(db: AsyncSession, case_id: uuid.UUID) -> bool:
-    status_val = (
-        await db.execute(select(ScreeningCase.workflow_status).where(ScreeningCase.id == case_id))
-    ).scalar_one_or_none()
-    return status_val is None or status_val == CaseWorkflowStatus.DELETING.value
+from app.worker_recovery import next_monotonic_utc
 
 
 def _encode_sanitized_png(pil_img: Image.Image, *, max_dim: int = 2200) -> bytes:
@@ -121,8 +120,10 @@ async def _refresh_case_privacy_and_demographics(
                 tenant_id=case.tenant_id,
                 case_id=case.id,
             )
-        except Exception:
-            existing_mapping = {}
+        except Exception as exc:
+            raise RuntimeError(
+                "既有 PII 脱敏映射解密失败，已中止更新以避免覆盖历史密文，请检查加密密钥配置"
+            ) from exc
 
     anchor = case.icf_date or case.screening_date
     page_tuples = [
@@ -183,28 +184,25 @@ async def _refresh_case_privacy_and_demographics(
         existing_vault.entity_count = encrypted.entity_count
 
 
-async def process_document_ingestion(doc_id: uuid.UUID) -> str:
+async def process_document_ingestion(
+    doc_id: uuid.UUID,
+    expected_updated_at: datetime | None = None,
+) -> str:
     """Streaming page-by-page ingestion: quality filter, EXIF strip, OCR/VLM, dedup, PII redact."""
     storage = get_storage_service()
+    skip_status, lease = await claim_document_for_parsing(
+        doc_id, expected_updated_at=expected_updated_at
+    )
+    if skip_status is not None or lease is None:
+        return skip_status or "missing"
 
-    async with AsyncSessionLocal() as db:
-        doc = await db.get(CaseDocument, doc_id)
-        if doc is None or not doc.storage_key:
-            return "missing"
-        case = await db.get(ScreeningCase, doc.case_id)
-        if case is None or case.workflow_status == CaseWorkflowStatus.DELETING.value:
-            return "deleting"
-        study = await db.get(Study, doc.study_id)
-        strict_pii = study.strict_pii_redaction if study is not None else True
-
-        doc.parse_status = DocumentParseStatus.PARSING.value
-        doc.error_message = ""
-        await db.commit()
-
-        case_id = doc.case_id
-        storage_key = doc.storage_key
-        detected_ext = doc.detected_extension
-        filename = doc.original_filename
+    case_id, storage_key, detected_ext, filename = (
+        lease.case_id,
+        lease.storage_key,
+        lease.detected_extension,
+        lease.filename,
+    )
+    strict_pii, lease_updated_at = lease.strict_pii, lease.lease_updated_at
 
     await publish_case_event(
         case_id,
@@ -227,7 +225,7 @@ async def process_document_ingestion(doc_id: uuid.UUID) -> str:
                 prev_valid_phash: str | None = None
                 for idx in range(total):
                     if await is_cancelled(case_id, doc_id):
-                        return await _finalize_cancelled(doc_id, case_id)
+                        return await _finalize_cancelled(doc_id, case_id, lease_updated_at)
                     page_num = idx + 1
                     pdf_page = pdf[idx]
                     try:
@@ -317,7 +315,7 @@ async def process_document_ingestion(doc_id: uuid.UUID) -> str:
                 await asyncio.gather(*(_ocr_one(item) for item in prepared_valid))
 
             if await is_cancelled(case_id, doc_id):
-                return await _finalize_cancelled(doc_id, case_id)
+                return await _finalize_cancelled(doc_id, case_id, lease_updated_at)
             page_rows = [page_rows_by_num[n] for n in sorted(page_rows_by_num)]
             succeeded_valid = sum(
                 1 for r in page_rows if r["quality_status"] == PageQualityStatus.VALID.value
@@ -327,7 +325,7 @@ async def process_document_ingestion(doc_id: uuid.UUID) -> str:
 
         elif detected_ext in {"jpg", "png", "webp"}:
             if await is_cancelled(case_id, doc_id):
-                return await _finalize_cancelled(doc_id, case_id)
+                return await _finalize_cancelled(doc_id, case_id, lease_updated_at)
             clean_png, had_exif = strip_image_exif(raw_bytes, output_format="PNG")
             with Image.open(io.BytesIO(clean_png)) as pil_img:
                 quality = evaluate_page_image(pil_img, prev_valid_phash=None)
@@ -385,15 +383,24 @@ async def process_document_ingestion(doc_id: uuid.UUID) -> str:
 
         # Final safety guard before committing: check cancellation AND case tombstone deleting
         if await is_cancelled(case_id, doc_id):
-            return await _finalize_cancelled(doc_id, case_id)
+            return await _finalize_cancelled(doc_id, case_id, lease_updated_at)
 
         async with AsyncSessionLocal() as db:
-            if await _is_case_deleting(db, case_id):
+            if await is_case_deleting(db, case_id):
                 return "deleting"
-            doc = await db.get(CaseDocument, doc_id)
+            doc = (
+                await db.execute(
+                    select(CaseDocument).where(CaseDocument.id == doc_id).with_for_update()
+                )
+            ).scalar_one_or_none()
             case = await db.get(ScreeningCase, case_id)
             if doc is None or case is None:
                 return "missing"
+            if (
+                doc.parse_status != DocumentParseStatus.PARSING.value
+                or doc.updated_at != lease_updated_at
+            ):
+                return f"skipped:{doc.parse_status}"
 
             await db.execute(delete(DocumentPage).where(DocumentPage.document_id == doc.id))
             valid_count = 0
@@ -428,6 +435,7 @@ async def process_document_ingestion(doc_id: uuid.UUID) -> str:
                 doc.original_filename, "\n".join(sample_chunks)
             )
             doc.parse_status = DocumentParseStatus.PARSED.value
+            doc.updated_at = next_monotonic_utc(lease_updated_at)
             await db.flush()
 
             await _refresh_case_privacy_and_demographics(db, case, strict_pii_redaction=strict_pii)
@@ -464,33 +472,25 @@ async def process_document_ingestion(doc_id: uuid.UUID) -> str:
 
     except Exception as exc:
         err_text = format_exc(exc)
-        async with AsyncSessionLocal() as db:
-            if not await _is_case_deleting(db, case_id):
-                doc = await db.get(CaseDocument, doc_id)
-                if doc is not None:
-                    doc.parse_status = DocumentParseStatus.FAILED.value
-                    doc.error_message = err_text[:500]
-                    await db.commit()
-        await publish_case_event(
-            case_id,
-            "document_failed",
-            {"document_id": str(doc_id), "error": err_text[:200]},
+        marked, final_status = await mark_document_failed_if_leased(
+            doc_id, case_id, lease_updated_at, err_text
         )
-        return "failed"
+        if marked:
+            await publish_case_event(
+                case_id,
+                "document_failed",
+                {"document_id": str(doc_id), "error": err_text[:200]},
+            )
+        return final_status
 
 
-async def _finalize_cancelled(doc_id: uuid.UUID, case_id: uuid.UUID) -> str:
-    """Mark ONLY Document.parse_status=cancelled; NEVER overwrite Case.workflow_status."""
-    async with AsyncSessionLocal() as db:
-        if await _is_case_deleting(db, case_id):
-            return "deleting"
-        doc = await db.get(CaseDocument, doc_id)
-        if doc is not None:
-            doc.parse_status = DocumentParseStatus.CANCELLED.value
-            await db.commit()
-    await publish_case_event(
-        case_id,
-        "document_cancelled",
-        {"document_id": str(doc_id)},
+async def _finalize_cancelled(
+    doc_id: uuid.UUID, case_id: uuid.UUID, lease_updated_at: datetime
+) -> str:
+    """Mark ONLY Document.parse_status=cancelled if lease still matches; never touch Case."""
+    marked, final_status = await mark_document_cancelled_if_leased(
+        doc_id, case_id, lease_updated_at
     )
-    return "cancelled"
+    if marked:
+        await publish_case_event(case_id, "document_cancelled", {"document_id": str(doc_id)})
+    return final_status
