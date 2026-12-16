@@ -59,6 +59,22 @@ class Settings(BaseSettings):
     vlm_model: str = "qwen-vl-max"
     allowed_cloud_ai_endpoints: str = "api.textin.com,dashscope.aliyuncs.com"
 
+    # Background worker stale-task reaper thresholds
+    reaper_document_parse_timeout_minutes: int = 30
+    reaper_assessment_run_timeout_minutes: int = 30
+    reaper_document_upload_timeout_hours: int = 24
+
+    @field_validator(
+        "reaper_document_parse_timeout_minutes",
+        "reaper_assessment_run_timeout_minutes",
+        "reaper_document_upload_timeout_hours",
+    )
+    @classmethod
+    def ensure_positive_reaper_threshold(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("Reaper timeout thresholds must be >= 1")
+        return value
+
     @field_validator("api_prefix")
     @classmethod
     def ensure_leading_slash(cls, value: str) -> str:

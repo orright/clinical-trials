@@ -2,6 +2,7 @@ import uuid
 from datetime import UTC, datetime
 
 from arq import create_pool
+from arq.connections import ArqRedis, RedisSettings
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -19,7 +20,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.projects.models import CriteriaVersion, CriteriaVersionStatus, StudyRole
 from app.schemas.criteria import IMPACT_LABELS_ZH, EligibilityImpact
-from app.worker import WorkerSettings
+from app.worker_recovery import close_arq_pool, mark_run_enqueue_failed
 from app.workflow_engine.models import (
     AssessmentRun,
     AssessmentRunStatus,
@@ -269,11 +270,22 @@ async def start_assessment_run(
     if sync:
         await execute_assessment_run(run_id)
     elif get_settings().app_env == "production":
-        pool = await create_pool(WorkerSettings.redis_settings)
+        pool: ArqRedis | None = None
         try:
-            await pool.enqueue_job("run_assessment_task", str(run_id))
+            pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+            await pool.enqueue_job(
+                "run_assessment_task",
+                str(run_id),
+                _job_id=f"assess:{run_id}",
+            )
+        except Exception as exc:
+            await mark_run_enqueue_failed(run_id, exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="审核任务入队失败，请稍后重试",
+            ) from exc
         finally:
-            await pool.close()
+            await close_arq_pool(pool)
     else:
         background_tasks.add_task(execute_assessment_run, run_id)
 

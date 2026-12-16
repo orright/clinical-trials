@@ -78,6 +78,7 @@ services:
       dockerfile: Dockerfile
       target: worker
     restart: unless-stopped
+    stop_grace_period: 660s
     env_file:
       - path: ../.env
         required: false

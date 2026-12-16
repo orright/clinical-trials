@@ -121,8 +121,10 @@ async def _refresh_case_privacy_and_demographics(
                 tenant_id=case.tenant_id,
                 case_id=case.id,
             )
-        except Exception:
-            existing_mapping = {}
+        except Exception as exc:
+            raise RuntimeError(
+                "既有 PII 脱敏映射解密失败，已中止更新以避免覆盖历史密文，请检查加密密钥配置"
+            ) from exc
 
     anchor = case.icf_date or case.screening_date
     page_tuples = [

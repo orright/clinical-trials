@@ -6,6 +6,7 @@ import uuid
 
 import pypdfium2 as pdfium
 from arq import create_pool
+from arq.connections import ArqRedis, RedisSettings
 from fastapi import BackgroundTasks, HTTPException, status
 from PIL import Image
 from sqlalchemy import select
@@ -24,7 +25,11 @@ from app.ingestion.pipeline import process_document_ingestion
 from app.ingestion.storage import StorageError, get_storage_service
 from app.ingestion.validator import FileValidationError, validate_uploaded_bytes
 from app.projects.models import StudyRole
-from app.worker import WorkerSettings
+from app.worker_recovery import (
+    clear_arq_job_keys,
+    close_arq_pool,
+    mark_document_enqueue_failed,
+)
 
 _RE_SAFE_EXT = re.compile(r"[^a-z0-9]")
 _PREVIEW_CACHE_TTL_SEC = 90.0
@@ -157,17 +162,28 @@ async def dispatch_parse(
     background_tasks: BackgroundTasks,
     *,
     sync: bool,
+    force_requeue: bool = False,
 ) -> None:
     if sync:
         await process_document_ingestion(doc_id)
         return
     settings = get_settings()
     if settings.app_env == "production":
-        pool = await create_pool(WorkerSettings.redis_settings)
+        job_id = f"parse:{doc_id}"
+        pool: ArqRedis | None = None
         try:
-            await pool.enqueue_job("parse_document_task", str(doc_id))
+            pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+            if force_requeue:
+                await clear_arq_job_keys(pool, job_id)
+            await pool.enqueue_job("parse_document_task", str(doc_id), _job_id=job_id)
+        except Exception as exc:
+            await mark_document_enqueue_failed(doc_id, exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="文档解析任务入队失败，请稍后点击重试",
+            ) from exc
         finally:
-            await pool.close()
+            await close_arq_pool(pool)
         return
     background_tasks.add_task(process_document_ingestion, doc_id)
 

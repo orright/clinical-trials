@@ -252,7 +252,7 @@ async def retry_document_parse(
         detail="已清除取消标记并重新触发解析与脱敏流水线",
     )
     await db.commit()
-    await dispatch_parse(doc.id, background_tasks, sync=sync)
+    await dispatch_parse(doc.id, background_tasks, sync=sync, force_requeue=True)
     await db.refresh(doc)
     return _to_doc_out(doc)
 
