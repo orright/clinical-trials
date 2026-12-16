@@ -1,0 +1,388 @@
+name: Production Uptime & Host Health Check
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: prod-uptime-check
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  uptime:
+    name: Uptime, Host & TLS Check (crassistant.com)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Initialize check state
+        run: |
+          set -euo pipefail
+          rm -f \
+            "${RUNNER_TEMP}/results.tsv" \
+            "${RUNNER_TEMP}/summary.md" \
+            "${RUNNER_TEMP}/alert_body.md" \
+            "${RUNNER_TEMP}/recovery_body.md" \
+            "${RUNNER_TEMP}/has_failure" \
+            "${RUNNER_TEMP}/step_http_done" \
+            "${RUNNER_TEMP}/step_ssh_done" \
+            "${RUNNER_TEMP}/step_tls_done"
+          : > "${RUNNER_TEMP}/results.tsv"
+
+      - name: Check public HTTP endpoints
+        run: |
+          set +e
+          results_file="${RUNNER_TEMP}/results.tsv"
+          fail_flag="${RUNNER_TEMP}/has_failure"
+
+          check_http() {
+            local label="$1"
+            local url="$2"
+            local http_code rc
+
+            http_code="$(curl -fsS --max-time 15 -o /dev/null -w '%{http_code}' "${url}" 2>/dev/null)"
+            rc=$?
+
+            if [[ "${rc}" -eq 0 && "${http_code}" == "200" ]]; then
+              printf '%s\tPASS\tHTTP 200\n' "${label}" >> "${results_file}"
+              echo "[PASS] ${label} -> HTTP 200"
+            else
+              printf '%s\tFAIL\tHTTP %s (curl exit %d)\n' "${label}" "${http_code:-000}" "${rc}" >> "${results_file}"
+              touch "${fail_flag}"
+              echo "[FAIL] ${label} -> HTTP ${http_code:-000} (curl exit ${rc})"
+            fi
+          }
+
+          check_http "HTTP GET https://crassistant.com/login" "https://crassistant.com/login"
+          check_http "HTTP GET https://crassistant.com/api/v1/ready" "https://crassistant.com/api/v1/ready"
+
+          touch "${RUNNER_TEMP}/step_http_done"
+          exit 0
+
+      - name: Check production host via SSH (disk & core containers)
+        env:
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_SSH_PORT: ${{ secrets.PROD_SSH_PORT }}
+          PROD_SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
+        run: |
+          set +e
+          results_file="${RUNNER_TEMP}/results.tsv"
+          fail_flag="${RUNNER_TEMP}/has_failure"
+          key_path="${RUNNER_TEMP}/uptime_ssh_key"
+          known_hosts_path="${RUNNER_TEMP}/uptime_known_hosts"
+
+          cleanup() {
+            rm -f "${key_path}" "${known_hosts_path}"
+          }
+          trap cleanup EXIT
+
+          join_by() {
+            local sep="$1"
+            shift
+            local out="" item
+            for item in "$@"; do
+              if [[ -n "${out}" ]]; then
+                out="${out}${sep}${item}"
+              else
+                out="${item}"
+              fi
+            done
+            printf '%s' "${out}"
+          }
+
+          missing_secrets=()
+          [[ -z "${PROD_SSH_HOST}" ]] && missing_secrets+=("PROD_SSH_HOST")
+          [[ -z "${PROD_SSH_USER}" ]] && missing_secrets+=("PROD_SSH_USER")
+          [[ -z "${PROD_SSH_KEY}" ]] && missing_secrets+=("PROD_SSH_KEY")
+
+          if (( ${#missing_secrets[@]} > 0 )); then
+            printf 'SSH 主机连通性\tFAIL\t缺少必填 Secrets: %s\n' "$(join_by ', ' "${missing_secrets[@]}")" >> "${results_file}"
+            printf '根分区磁盘使用率\tFAIL\t因 SSH 配置缺失未执行\n' >> "${results_file}"
+            printf '核心容器状态\tFAIL\t因 SSH 配置缺失未执行\n' >> "${results_file}"
+            touch "${fail_flag}"
+            echo "[FAIL] Missing required SSH secrets: ${missing_secrets[*]}"
+            touch "${RUNNER_TEMP}/step_ssh_done"
+            exit 0
+          fi
+
+          umask 077
+          printf '%s\n' "${PROD_SSH_KEY}" > "${key_path}"
+          chmod 600 "${key_path}"
+
+          keyscan_args=(-T 15 -H)
+          ssh_args=(
+            -i "${key_path}"
+            -o BatchMode=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="${known_hosts_path}"
+            -o ConnectTimeout=15
+            -o ServerAliveInterval=10
+            -o ServerAliveCountMax=3
+          )
+          if [[ -n "${PROD_SSH_PORT}" ]]; then
+            keyscan_args+=(-p "${PROD_SSH_PORT}")
+            ssh_args+=(-p "${PROD_SSH_PORT}")
+          fi
+
+          if [[ -n "${PROD_SSH_KNOWN_HOSTS}" ]]; then
+            printf '%s\n' "${PROD_SSH_KNOWN_HOSTS}" > "${known_hosts_path}"
+            chmod 600 "${known_hosts_path}"
+            keyscan_rc=0
+          else
+            ssh-keyscan "${keyscan_args[@]}" "${PROD_SSH_HOST}" > "${known_hosts_path}" 2>/dev/null
+            keyscan_rc=$?
+            chmod 600 "${known_hosts_path}" 2>/dev/null || true
+          fi
+
+          if [[ "${keyscan_rc}" -ne 0 || ! -s "${known_hosts_path}" ]]; then
+            printf 'SSH 主机连通性\tFAIL\t主机密钥探测失败或不可达 (exit %d)\n' "${keyscan_rc}" >> "${results_file}"
+            printf '根分区磁盘使用率\tFAIL\t因 SSH 不可达未执行\n' >> "${results_file}"
+            printf '核心容器状态\tFAIL\t因 SSH 不可达未执行\n' >> "${results_file}"
+            touch "${fail_flag}"
+            echo "[FAIL] SSH keyscan failed (exit ${keyscan_rc})"
+            touch "${RUNNER_TEMP}/step_ssh_done"
+            exit 0
+          fi
+
+          remote_cmd='printf "===DISK===\n"; df -P /; printf "DISK_RC=%d\n" "$?"; printf "===DOCKER===\n"; sudo -n docker ps --format "{{.Names}}|{{.Status}}" 2>/dev/null; printf "DOCKER_RC=%d\n" "$?"'
+          remote_output="$(timeout 30 ssh "${ssh_args[@]}" "${PROD_SSH_USER}@${PROD_SSH_HOST}" "${remote_cmd}" 2>/dev/null)"
+          ssh_rc=$?
+
+          if [[ "${ssh_rc}" -ne 0 ]]; then
+            printf 'SSH 主机连通性\tFAIL\tSSH 连接或命令执行失败 (exit %d)\n' "${ssh_rc}" >> "${results_file}"
+            printf '根分区磁盘使用率\tFAIL\t因 SSH 失败未执行\n' >> "${results_file}"
+            printf '核心容器状态\tFAIL\t因 SSH 失败未执行\n' >> "${results_file}"
+            touch "${fail_flag}"
+            echo "[FAIL] SSH execution failed (exit ${ssh_rc})"
+            touch "${RUNNER_TEMP}/step_ssh_done"
+            exit 0
+          fi
+
+          printf 'SSH 主机连通性\tPASS\t连接正常\n' >> "${results_file}"
+          echo "[PASS] SSH connection succeeded"
+
+          # 1) Check root filesystem usage (<= 85%)
+          disk_rc="$(printf '%s\n' "${remote_output}" | awk -F= '/^DISK_RC=/{print $2; exit}')"
+          disk_pct="$(printf '%s\n' "${remote_output}" | awk '/^===DISK===/{flag=1; next} /^DISK_RC=/{flag=0} flag' | awk 'NR==2 {gsub(/%/, "", $5); print $5}')"
+
+          if [[ "${disk_rc}" == "0" && "${disk_pct}" =~ ^[0-9]+$ ]]; then
+            if (( disk_pct <= 85 )); then
+              printf '根分区磁盘使用率\tPASS\t%s%% (阈值 <= 85%%)\n' "${disk_pct}" >> "${results_file}"
+              echo "[PASS] Root disk usage: ${disk_pct}% (<= 85%)"
+            else
+              printf '根分区磁盘使用率\tFAIL\t%s%% (超过阈值 85%%)\n' "${disk_pct}" >> "${results_file}"
+              touch "${fail_flag}"
+              echo "[FAIL] Root disk usage: ${disk_pct}% (> 85%)"
+            fi
+          else
+            printf '根分区磁盘使用率\tFAIL\tdf -P / 执行或解析失败 (exit %s)\n' "${disk_rc:-unknown}" >> "${results_file}"
+            touch "${fail_flag}"
+            echo "[FAIL] Failed to parse df -P / (exit ${disk_rc:-unknown})"
+          fi
+
+          # 2) Check core Docker containers
+          docker_rc="$(printf '%s\n' "${remote_output}" | awk -F= '/^DOCKER_RC=/{print $2; exit}')"
+          docker_section="$(printf '%s\n' "${remote_output}" | awk '/^===DOCKER===/{flag=1; next} /^DOCKER_RC=/{flag=0} flag')"
+
+          get_container_status() {
+            local target="$1"
+            local line_name line_status
+            while IFS='|' read -r line_name line_status; do
+              if [[ "${line_name}" == "${target}" ]]; then
+                printf '%s' "${line_status}"
+                return 0
+              fi
+            done <<< "${docker_section}"
+            return 1
+          }
+
+          if [[ "${docker_rc}" != "0" ]]; then
+            printf '核心容器状态\tFAIL\tsudo -n docker ps 执行失败 (exit %s)\n' "${docker_rc:-unknown}" >> "${results_file}"
+            touch "${fail_flag}"
+            echo "[FAIL] sudo -n docker ps failed (exit ${docker_rc:-unknown})"
+          else
+            required_containers=(
+              "cra-ssistant-api-1"
+              "cra-ssistant-worker-1"
+              "cra-ssistant-web-1"
+              "cra-ssistant-nginx-1"
+              "cra-ssistant-cloudflared-1"
+              "cra-ssistant-redis-1"
+              "cra-ssistant-postgres-1"
+            )
+
+            missing_containers=()
+            unhealthy_containers=()
+            for cname in "${required_containers[@]}"; do
+              if ! cstatus="$(get_container_status "${cname}")"; then
+                missing_containers+=("${cname}")
+              else
+                cstatus_lower="$(printf '%s' "${cstatus}" | tr '[:upper:]' '[:lower:]')"
+                if [[ "${cstatus}" != *Up* || "${cstatus_lower}" == *unhealthy* ]]; then
+                  unhealthy_containers+=("${cname} (${cstatus})")
+                fi
+              fi
+            done
+
+            if (( ${#missing_containers[@]} == 0 && ${#unhealthy_containers[@]} == 0 )); then
+              printf '核心容器状态\tPASS\t%d/%d 全部 Up 且健康\n' "${#required_containers[@]}" "${#required_containers[@]}" >> "${results_file}"
+              echo "[PASS] All ${#required_containers[@]} core containers are Up and healthy"
+            else
+              detail_parts=()
+              if (( ${#missing_containers[@]} > 0 )); then
+                detail_parts+=("缺失: $(join_by ', ' "${missing_containers[@]}")")
+              fi
+              if (( ${#unhealthy_containers[@]} > 0 )); then
+                detail_parts+=("异常: $(join_by ', ' "${unhealthy_containers[@]}")")
+              fi
+              detail_msg="$(join_by '；' "${detail_parts[@]}")"
+              printf '核心容器状态\tFAIL\t%s\n' "${detail_msg}" >> "${results_file}"
+              touch "${fail_flag}"
+              echo "[FAIL] Core container check failed: ${detail_msg}"
+            fi
+          fi
+
+          touch "${RUNNER_TEMP}/step_ssh_done"
+          exit 0
+
+      - name: Check TLS certificate expiration
+        run: |
+          set +e
+          results_file="${RUNNER_TEMP}/results.tsv"
+          fail_flag="${RUNNER_TEMP}/has_failure"
+
+          cert_pem="$(timeout 15 openssl s_client -connect crassistant.com:443 -servername crassistant.com </dev/null 2>/dev/null)"
+          enddate_line=""
+          if [[ -n "${cert_pem}" ]]; then
+            enddate_line="$(printf '%s\n' "${cert_pem}" | openssl x509 -noout -enddate 2>/dev/null || true)"
+          fi
+
+          not_after="${enddate_line#notAfter=}"
+          if [[ -z "${enddate_line}" || "${not_after}" == "${enddate_line}" ]]; then
+            printf 'TLS 证书有效期 (crassistant.com)\tFAIL\t无法获取或解析证书到期时间\n' >> "${results_file}"
+            touch "${fail_flag}"
+            echo "[FAIL] Unable to retrieve or parse TLS certificate notAfter"
+          else
+            expiry_epoch="$(date -u -d "${not_after}" +%s 2>/dev/null || true)"
+            now_epoch="$(date -u +%s)"
+            if [[ ! "${expiry_epoch}" =~ ^[0-9]+$ ]]; then
+              printf 'TLS 证书有效期 (crassistant.com)\tFAIL\t无法解析到期时间 (%s)\n' "${not_after}" >> "${results_file}"
+              touch "${fail_flag}"
+              echo "[FAIL] Unable to convert notAfter to epoch: ${not_after}"
+            else
+              seconds_left=$(( expiry_epoch - now_epoch ))
+              days_left=$(( seconds_left / 86400 ))
+              if (( seconds_left < 14 * 86400 )); then
+                printf 'TLS 证书有效期 (crassistant.com)\tFAIL\t剩余 %d 天 (< 14 天，到期: %s)\n' "${days_left}" "${not_after}" >> "${results_file}"
+                touch "${fail_flag}"
+                echo "[FAIL] TLS certificate expires in ${days_left} days (${not_after})"
+              else
+                printf 'TLS 证书有效期 (crassistant.com)\tPASS\t剩余 %d 天 (>= 14 天，到期: %s)\n' "${days_left}" "${not_after}" >> "${results_file}"
+                echo "[PASS] TLS certificate valid for ${days_left} days (${not_after})"
+              fi
+            fi
+          fi
+
+          touch "${RUNNER_TEMP}/step_tls_done"
+          exit 0
+
+      - name: Clean up temporary SSH credentials
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/uptime_ssh_key" "${RUNNER_TEMP}/uptime_known_hosts"
+
+      - name: Report summary and manage alert issue
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          results_file="${RUNNER_TEMP}/results.tsv"
+          summary_file="${RUNNER_TEMP}/summary.md"
+          alert_body_file="${RUNNER_TEMP}/alert_body.md"
+          recovery_body_file="${RUNNER_TEMP}/recovery_body.md"
+          fail_flag="${RUNNER_TEMP}/has_failure"
+          now_utc="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          touch "${results_file}"
+          for marker in step_http_done step_ssh_done step_tls_done; do
+            if [[ ! -f "${RUNNER_TEMP}/${marker}" ]]; then
+              printf '内部检查步骤 (%s)\tFAIL\t步骤未正常完成\n' "${marker}" >> "${results_file}"
+              touch "${fail_flag}"
+            fi
+          done
+
+          {
+            echo "| 检查项 | 状态 | 详情 |"
+            echo "| --- | --- | --- |"
+            while IFS=$'\t' read -r check_name check_status check_detail; do
+              [[ -z "${check_name}" ]] && continue
+              printf '| %s | %s | %s |\n' "${check_name}" "${check_status}" "${check_detail}"
+            done < "${results_file}"
+          } > "${summary_file}"
+
+          {
+            echo "### Production Uptime Check (${now_utc})"
+            echo ""
+            cat "${summary_file}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          if [[ -f "${fail_flag}" ]]; then
+            gh label create ops-alert \
+              --color d93f0b \
+              --description 'prod health alert' \
+              --force \
+              -R "${GITHUB_REPOSITORY}"
+
+            existing_issue="$(gh issue list -R "${GITHUB_REPOSITORY}" --label ops-alert --state open --json number --jq '.[0].number // empty')"
+
+            {
+              echo "## 生产可用性 / 主机检查失败"
+              echo ""
+              echo "- **检查时间（UTC）**：\`${now_utc}\`"
+              echo "- **触发方式**：\`${GITHUB_EVENT_NAME}\`"
+              echo "- **Workflow Run**：${run_url}"
+              echo ""
+              cat "${summary_file}"
+            } > "${alert_body_file}"
+
+            if [[ -z "${existing_issue}" ]]; then
+              gh issue create -R "${GITHUB_REPOSITORY}" \
+                --title '[prod-alert] crassistant.com 可用性/主机检查失败' \
+                --label ops-alert \
+                --assignee orright \
+                --body-file "${alert_body_file}"
+            else
+              gh issue comment -R "${GITHUB_REPOSITORY}" "${existing_issue}" \
+                --body-file "${alert_body_file}"
+            fi
+
+            echo "One or more production health checks failed." >&2
+            exit 1
+          else
+            open_issues="$(gh issue list -R "${GITHUB_REPOSITORY}" --label ops-alert --state open --json number --jq '.[].number' 2>/dev/null || true)"
+            if [[ -n "${open_issues}" ]]; then
+              {
+                echo "## 已恢复（${now_utc} UTC）"
+                echo ""
+                echo "全部生产可用性、主机与 TLS 检查均已通过，自动关闭本次告警。"
+                echo ""
+                echo "- **Workflow Run**：${run_url}"
+                echo ""
+                cat "${summary_file}"
+              } > "${recovery_body_file}"
+
+              while IFS= read -r issue_num; do
+                [[ -z "${issue_num}" ]] && continue
+                gh issue comment -R "${GITHUB_REPOSITORY}" "${issue_num}" --body-file "${recovery_body_file}"
+                gh issue close -R "${GITHUB_REPOSITORY}" "${issue_num}" --reason completed
+              done <<< "${open_issues}"
+            fi
+            echo "All production health checks passed."
+          fi
