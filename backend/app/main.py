@@ -11,6 +11,7 @@ from app.cases.router import router as cases_router
 from app.core.config import get_settings
 from app.core.database import check_db_connection
 from app.core.redis_client import check_redis_connection
+from app.projects.criteria_docx_router import router as criteria_docx_router
 from app.projects.criteria_router import router as criteria_router
 from app.projects.memberships_router import router as memberships_router
 from app.projects.router import router as projects_router
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
     app.include_router(projects_router, prefix=settings.api_prefix)
     app.include_router(memberships_router, prefix=settings.api_prefix)
     app.include_router(criteria_router, prefix=settings.api_prefix)
+    app.include_router(criteria_docx_router, prefix=settings.api_prefix)
     app.include_router(cases_router, prefix=settings.api_prefix)
     app.include_router(case_documents_router, prefix=settings.api_prefix)
     app.include_router(workflow_router, prefix=settings.api_prefix)

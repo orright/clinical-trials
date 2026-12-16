@@ -163,3 +163,34 @@ class CriteriaVersionOut(BaseModel):
 
 class CriteriaBulkReplaceRequest(BaseModel):
     criteria: list[CriterionItemIn] = Field(..., min_length=1)
+
+
+class DocxParseSummaryOut(BaseModel):
+    inclusion_count: int
+    exclusion_count: int
+    total_count: int
+    table_count: int
+    skipped_rows: int
+    warning_count: int
+
+
+class ParsedCriterionPreviewOut(BaseModel):
+    code: str
+    criterion_type: str
+    sort_order: int
+    text: str
+    evidence_policy: str
+    note: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class CriteriaDocxParseOut(BaseModel):
+    filename: str
+    detected_version_label: str | None = None
+    version_source: str | None = None
+    form_title: str | None = None
+    document_meta: dict[str, str] = Field(default_factory=dict)
+    summary: DocxParseSummaryOut
+    warnings: list[str] = Field(default_factory=list)
+    criteria: list[ParsedCriterionPreviewOut]
+    payload: dict[str, Any]
