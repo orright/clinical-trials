@@ -1,4 +1,5 @@
 import io
+import logging
 import os
 from xml.sax.saxutils import escape as xml_escape
 
@@ -12,6 +13,8 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.reports.schemas import ReportCriterionRow, ReportPayload
+
+logger = logging.getLogger(__name__)
 
 _CJK_FONT_NAME: str | None = None
 _TTF_CANDIDATES = (
@@ -31,7 +34,11 @@ def _ensure_cjk_font() -> str:
                 pdfmetrics.registerFont(TTFont("CRA_CJK", path))
                 _CJK_FONT_NAME = "CRA_CJK"
                 return _CJK_FONT_NAME
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "Failed to register CJK font candidate",
+                    extra={"font_path": path, "error_type": type(exc).__name__},
+                )
                 continue
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     _CJK_FONT_NAME = "STSong-Light"

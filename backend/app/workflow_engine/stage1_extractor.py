@@ -1,5 +1,6 @@
 import contextlib
 import json
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -18,6 +19,8 @@ from app.workflow_engine.clinical_calculators import (
     normalize_drug_aliases,
     normalize_lab_value,
 )
+
+logger = logging.getLogger(__name__)
 
 _RE_DOB = re.compile(r"(?:出生日期|生日|DOB)\s*[:：]?\s*(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})")
 _RE_SEX = re.compile(r"(?:性别|Sex)\s*[:：]?\s*([男女])")
@@ -333,8 +336,12 @@ async def extract_clinical_facts(
         if isinstance(llm_facts, dict):
             facts["llm_summary"] = llm_facts
         return facts, "openai_compatible", settings.llm_model
-    except Exception:
+    except Exception as exc:
         # Never block screening on transient LLM JSON glitch; preserve deterministic facts
+        logger.warning(
+            "Stage 1 LLM extraction failed; falling back to deterministic facts",
+            extra={"error_type": type(exc).__name__, "model": settings.llm_model},
+        )
         return facts, "deterministic_fallback", settings.llm_model
     finally:
         if own_client:

@@ -54,12 +54,12 @@ services:
           "CMD",
           "python",
           "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=4)",
         ]
       interval: 15s
-      timeout: 5s
+      timeout: 6s
       retries: 5
-      start_period: 20s
+      start_period: 30s
     logging: *default-logging
 
   worker:
@@ -91,12 +91,12 @@ services:
           "CMD",
           "python",
           "-c",
-          "import asyncio, sys; from app.core.redis_client import check_redis_connection; ok, _ = asyncio.run(check_redis_connection()); sys.exit(0 if ok else 1)",
+          "import asyncio, sys; from app.core.readiness import check_local_worker_readiness; ok, _ = asyncio.run(check_local_worker_readiness()); sys.exit(0 if ok else 1)",
         ]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
+      interval: 20s
+      timeout: 6s
+      retries: 4
+      start_period: 30s
     logging: *default-logging
 
   frontend:
@@ -118,7 +118,7 @@ services:
       - "127.0.0.1:${FRONTEND_LOCAL_PORT:-3000}:3000"
     depends_on:
       backend:
-        condition: service_healthy
+        condition: service_started
     networks:
       - app_net
     healthcheck:
@@ -156,9 +156,9 @@ services:
       # - ./certs:/etc/caddy/certs:ro
     depends_on:
       backend:
-        condition: service_healthy
+        condition: service_started
       frontend:
-        condition: service_healthy
+        condition: service_started
     networks:
       - app_net
     healthcheck:

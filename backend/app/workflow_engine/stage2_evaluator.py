@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -18,6 +19,8 @@ from app.schemas.criteria import (
 )
 from app.workflow_engine.deterministic_rules import evaluate_criterion_deterministic
 from app.workflow_engine.stage1_extractor import RedactedDocInput
+
+logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 6
 MAX_CONCURRENT_BATCHES = 4
@@ -272,7 +275,11 @@ async def _call_llm_batch(
                     continue
                 return {}
         return {}
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "Stage 2 LLM batch evaluation failed; returning empty batch result",
+            extra={"error_type": type(exc).__name__, "model": settings.llm_model},
+        )
         return {}
     finally:
         if own_client:
