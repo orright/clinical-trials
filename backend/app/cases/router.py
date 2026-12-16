@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -38,6 +39,8 @@ from app.ingestion.events import (
 )
 from app.projects.models import Site, StudyRole
 from app.workflow_engine.models import AssessmentRun, AssessmentRunStatus
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["cases"])
 
@@ -376,7 +379,11 @@ async def stream_case_events(
         for raw in history:
             try:
                 parsed = json.loads(raw)
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "Skipping malformed SSE history event",
+                    extra={"case_id": str(case_id), "error_type": type(exc).__name__},
+                )
                 continue
             ev_id = str(parsed.get("id", ""))
             if not seen_marker:
@@ -408,7 +415,11 @@ async def stream_case_events(
                     continue
                 try:
                     parsed = json.loads(raw_data)
-                except Exception:
+                except Exception as exc:
+                    logger.warning(
+                        "Skipping malformed SSE live event",
+                        extra={"case_id": str(case_id), "error_type": type(exc).__name__},
+                    )
                     continue
                 yield (
                     f"id: {parsed.get('id', '')}\n"

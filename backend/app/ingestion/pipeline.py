@@ -1,5 +1,6 @@
 import asyncio
 import io
+import logging
 import uuid
 from datetime import datetime
 from typing import Any
@@ -36,6 +37,8 @@ from app.privacy.models import PiiVaultEntry
 from app.privacy.redactor import redact_clinical_pages
 from app.privacy.vault import decrypt_pii_mapping, encrypt_pii_mapping
 from app.worker_recovery import next_monotonic_utc
+
+logger = logging.getLogger(__name__)
 
 
 def _encode_sanitized_png(pil_img: Image.Image, *, max_dim: int = 2200) -> bytes:
@@ -119,8 +122,17 @@ async def _refresh_case_privacy_and_demographics(
                 existing_vault.nonce_b64,
                 tenant_id=case.tenant_id,
                 case_id=case.id,
+                key_version=existing_vault.key_version,
             )
         except Exception as exc:
+            logger.warning(
+                "Failed to decrypt existing PII vault entry; aborting to preserve historical vault",
+                extra={
+                    "case_id": str(case.id),
+                    "key_version": existing_vault.key_version,
+                    "error_type": type(exc).__name__,
+                },
+            )
             raise RuntimeError(
                 "既有 PII 脱敏映射解密失败，已中止更新以避免覆盖历史密文，请检查加密密钥配置"
             ) from exc

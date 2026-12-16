@@ -1,6 +1,12 @@
+import asyncio
+import logging
+from typing import Any
+
 from redis.asyncio import Redis
 
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 def get_redis() -> Redis:
@@ -13,13 +19,32 @@ def get_redis() -> Redis:
     )
 
 
-async def check_redis_connection() -> tuple[bool, str | None]:
+async def check_redis_connection(
+    *,
+    timeout_seconds: float | None = None,
+    redis_client: Any = None,
+) -> tuple[bool, str | None]:
     settings = get_settings()
-    client = Redis.from_url(settings.redis_url, socket_connect_timeout=2, socket_timeout=2)
+    eff_timeout = (
+        timeout_seconds if timeout_seconds is not None else settings.readiness_check_timeout_seconds
+    )
+    own_client = redis_client is None
+    client = (
+        redis_client
+        if redis_client is not None
+        else Redis.from_url(
+            settings.redis_url,
+            socket_connect_timeout=eff_timeout,
+            socket_timeout=eff_timeout,
+        )
+    )
     try:
-        pong = await client.ping()
+        pong = await asyncio.wait_for(client.ping(), timeout=eff_timeout)
         return bool(pong), None
     except Exception as exc:  # pragma: no cover - integration failure path
-        return False, type(exc).__name__
+        err_name = type(exc).__name__
+        logger.warning("Redis readiness check failed", extra={"error_type": err_name})
+        return False, err_name
     finally:
-        await client.aclose()
+        if own_client:
+            await client.aclose()

@@ -127,6 +127,24 @@ class S3StorageService:
             aws_secret_access_key=settings.resolved_storage_secret_key,
             config=cfg,
         )
+        probe_timeout = max(1.0, float(settings.readiness_check_timeout_seconds))
+        probe_cfg = Config(
+            signature_version="s3v4",
+            s3={"addressing_style": self.addressing_style},
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+            connect_timeout=min(probe_timeout, 3.0),
+            read_timeout=probe_timeout,
+            retries={"max_attempts": 1},
+        )
+        self._probe: Any = boto3.client(
+            "s3",
+            endpoint_url=settings.resolved_storage_endpoint,
+            region_name=settings.resolved_storage_region,
+            aws_access_key_id=settings.resolved_storage_access_key,
+            aws_secret_access_key=settings.resolved_storage_secret_key,
+            config=probe_cfg,
+        )
         self._bucket_checked = False
 
     def _should_verify(self, verify: bool | None) -> bool:
@@ -462,7 +480,72 @@ class S3StorageService:
             return 0
         return await self.delete_objects(keys)
 
+    def _probe_sync(self) -> None:
+        if not self.bucket:
+            raise StorageError("Storage bucket is not configured")
+        client = getattr(self, "_probe", None) or self._internal
+        try:
+            client.head_bucket(Bucket=self.bucket)
+            return
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code", ""))
+            if code in {"403", "AccessDenied"}:
+                # Some COS CAM sub-accounts permit ListObjects without HeadBucket
+                client.list_objects_v2(Bucket=self.bucket, MaxKeys=1)
+                return
+            raise
+
+    async def check_connection(
+        self,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> tuple[bool, str | None]:
+        """Lightweight bounded-timeout object storage probe (never leaks credentials)."""
+        settings = get_settings()
+        eff_timeout = (
+            timeout_seconds
+            if timeout_seconds is not None
+            else settings.readiness_check_timeout_seconds
+        )
+        try:
+            await asyncio.wait_for(asyncio.to_thread(self._probe_sync), timeout=eff_timeout)
+            return True, None
+        except TimeoutError:
+            logger.warning(
+                "Object storage readiness check timed out",
+                extra={"provider": "cos" if self.is_tencent_cos else "s3"},
+            )
+            return False, "TimeoutError"
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code", "") or "Unknown")
+            err_label = f"ClientError:{code}"
+            logger.warning(
+                "Object storage readiness check failed",
+                extra={
+                    "provider": "cos" if self.is_tencent_cos else "s3",
+                    "error_type": err_label,
+                },
+            )
+            return False, err_label
+        except Exception as exc:
+            err_label = type(exc).__name__
+            logger.warning(
+                "Object storage readiness check failed",
+                extra={
+                    "provider": "cos" if self.is_tencent_cos else "s3",
+                    "error_type": err_label,
+                },
+            )
+            return False, err_label
+
 
 @lru_cache(maxsize=1)
 def get_storage_service() -> S3StorageService:
     return S3StorageService()
+
+
+async def check_storage_connection(
+    *,
+    timeout_seconds: float | None = None,
+) -> tuple[bool, str | None]:
+    return await get_storage_service().check_connection(timeout_seconds=timeout_seconds)

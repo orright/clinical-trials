@@ -35,6 +35,15 @@
 		}
 	}
 
+	# 就绪探针仅限内网/本机访问，避免未鉴权公网请求探测内部依赖或触发对象存储计费
+	@ready_external {
+		path /api/v1/ready
+		not remote_ip private_ranges
+	}
+	handle @ready_external {
+		respond "Forbidden" 403
+	}
+
 	# 同域 API 代理：/api/* -> backend:8000
 	handle /api/* {
 		reverse_proxy backend:8000 {

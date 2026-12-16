@@ -4,6 +4,7 @@
 .env.prod
 .env.*.local
 infra/.env.prod
+infra/.last_good_image_tag
 infra/certs/*.pem
 infra/certs/*.key
 !/.env.example

@@ -246,6 +246,18 @@ async def export_case_report(
 ) -> Response:
     """Export formal PDF (WeasyPrint/CJK), Markdown, or JSON report and record audit log."""
     case, run, payload = await _load_authorized_report(db, auth, case_id, run_id)
+    tenant_id = auth.tenant.id
+    actor_user_id = auth.user.id
+    actor_name = auth.user.full_name
+    actor_role = auth.primary_role_label()
+    screening_id = case.screening_id
+    study_id = case.study_id
+    site_id = case.site_id
+    run_number = run.run_number
+    criteria_version_label = run.criteria_version_label
+    # Release read-only DB transaction before CPU-bound PDF rendering so
+    # idle_in_transaction_session_timeout is never tripped on large reports.
+    await db.rollback()
 
     engine_used = format
     if format == "pdf":
@@ -264,21 +276,21 @@ async def export_case_report(
         media_type = "application/json; charset=utf-8"
         ext = "json"
 
-    filename_utf8 = f"{case.screening_id}-Run-v{run.run_number}-入组审核评估报告.{ext}"
-    ascii_fallback = f"{case.screening_id}-Run-v{run.run_number}-report.{ext}"
+    filename_utf8 = f"{screening_id}-Run-v{run_number}-入组审核评估报告.{ext}"
+    ascii_fallback = f"{screening_id}-Run-v{run_number}-report.{ext}"
 
     await record_audit_event(
         db,
-        tenant_id=auth.tenant.id,
-        study_id=case.study_id,
-        site_id=case.site_id,
-        actor_user_id=auth.user.id,
-        actor_name=auth.user.full_name,
-        actor_role=auth.primary_role_label(),
+        tenant_id=tenant_id,
+        study_id=study_id,
+        site_id=site_id,
+        actor_user_id=actor_user_id,
+        actor_name=actor_name,
+        actor_role=actor_role,
         action_code="REPORT_EXPORTED",
         action_label=f"导出正式评估报告 ({format.upper()})",
-        target_label=f"{case.screening_id} · Run v{run.run_number}",
-        detail=f"格式={format}，渲染引擎={engine_used}，版本={run.criteria_version_label}，脱敏输出",
+        target_label=f"{screening_id} · Run v{run_number}",
+        detail=f"格式={format}，渲染引擎={engine_used}，版本={criteria_version_label}，脱敏输出",
     )
     await db.commit()
 
