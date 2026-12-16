@@ -158,10 +158,9 @@ chmod 600 .env.restored
    ```
 3. **恢复生产环境变量文件**：
    - 从 COS 主桶 `cra-ssistant-1304918338`（上海地域异常时可从广州灾备桶 `cra-ssistant-dr-1304918338` 获取）的 `backups/env/env-<UTC时间>.enc` 下载最新加密备份；
-   - 使用 `backup.key` 解密恢复至目标编排所需的环境文件路径（标准部署路径为 `/opt/cra-ssistant/infra/.env.prod`，现网旧编排路径为 `/opt/cra-ssistant/.env`），并设置 `chmod 600`。
+   - 使用 `backup.key` 解密恢复至 `/opt/cra-ssistant/.env`（与现网生产部署和 `deploy.sh` 默认路径一致），并设置 `chmod 600`。
 4. **部署启动与验收**：
-   - 按 `README.md`、`docs/production-deployment.md` 与 `infra/deploy.sh` 执行部署，并使用 `https://crassistant.com/api/v1/ready`（要求 HTTP 200）及 `https://crassistant.com/login` 验收。
-   - **重要现状差异提示**：现网生产机当前实际运行的是旧版 **`nginx + cloudflared`** Docker Compose 编排（容器包含 `cra-ssistant-api-1`、`cra-ssistant-worker-1`、`cra-ssistant-web-1`、`cra-ssistant-nginx-1`、`cra-ssistant-cloudflared-1`、`cra-ssistant-redis-1`、`cra-ssistant-postgres-1`），与仓库中的 `infra/docker-compose.prod.yml`（Caddy 反代方案）存在差异，待后续统一。**在尚未完成统一迁移前，重建应用机须按现网实际使用的 Compose 编排启动**。
+   - 按 `docs/production-deployment.md` 执行 `./infra/deploy.sh`（使用统一后的 `infra/docker-compose.prod.yml`，运行 6 个核心容器：`cra-ssistant-api-1`、`cra-ssistant-worker-1`、`cra-ssistant-web-1`、`cra-ssistant-nginx-1`、`cra-ssistant-cloudflared-1`、`cra-ssistant-redis-1`，外部连接 Neon Postgres 17），并使用 `https://crassistant.com/api/v1/ready`（要求 HTTP 200）及 `https://crassistant.com/login` 验收。
 5. **恢复定时备份任务**：
    - 重新部署 `/opt/cra-ssistant-backup/bin/` 脚本与 `/opt/cra-ssistant-backup/backup.key`（权限 `600`），配置 root crontab（`recent` / `daily` / `env`），并手动触发校验一次上传成功。
 
@@ -210,14 +209,13 @@ chmod 600 .env.restored
   2. **生产机 SSH 健康检查**：
      - SSH 连通性（连接失败视为异常）；
      - 根分区磁盘使用率（`df -P /`）≤ 85%；
-     - 核心 Docker 容器状态（`sudo -n docker ps --format '{{.Names}}|{{.Status}}'`）：要求以下 7 个容器均存在、状态包含 `Up` 且不包含 `unhealthy`：
+     - 核心 Docker 容器状态（`sudo -n docker ps --format '{{.Names}}|{{.Status}}'`）：要求以下 6 个容器均存在、状态包含 `Up` 且不包含 `unhealthy`：
        - `cra-ssistant-api-1`
        - `cra-ssistant-worker-1`
        - `cra-ssistant-web-1`
        - `cra-ssistant-nginx-1`
        - `cra-ssistant-cloudflared-1`
        - `cra-ssistant-redis-1`
-       - `cra-ssistant-postgres-1`
   3. **TLS 证书有效期**：检查 `crassistant.com:443` 服务端证书 `notAfter`，剩余有效期 **< 14 天**视为失败。
 - **告警与恢复闭环**：
   - **触发告警**：任一检查失败时，工作流自动确保仓库标签 `ops-alert` 存在；若当前没有 open 状态的 `ops-alert` Issue，则自动创建标题为 `[prod-alert] crassistant.com 可用性/主机检查失败` 的 Issue（标签 `ops-alert`，指派 `orright`，触发 GitHub 邮件告警）；若已存在 open 的 `ops-alert` Issue，则在其下追加一条含 UTC 时间与各项 PASS/FAIL 摘要的评论（不泄露任何敏感信息）。工作流本身以失败状态结束。
@@ -241,5 +239,5 @@ chmod 600 .env.restored
   - [x] 开启跨地域复制（CRR）至广州灾备桶 `cra-ssistant-dr-1304918338`（`ap-guangzhou`，版本控制 `Enabled`，相同生命周期规则，存量已全量复制）；
   - [x] 开启访问日志并授权 CLS 服务，投递至同地域日志桶 `cra-ssistant-logs-1304918338` 的 `logs/` 前缀（保留 30 天）。
 - [ ] **Neon Postgres 延长 PITR 窗口**：当前免费套餐 PITR 上限 6 小时，延长需升级 Neon 付费套餐。
-- [ ] **统一生产 Docker Compose 编排**：收口现网 `nginx + cloudflared` Compose 与仓库 `infra/docker-compose.prod.yml`（Caddy）之间的差异，并在统一后同步更新本 Runbook 及 `.github/workflows/uptime.yml` 的核心容器清单。
+- [x] **统一生产 Docker Compose 编排**：`infra/docker-compose.prod.yml`、`infra/deploy.sh`、`.github/workflows/deploy-prod.yml` 与 `.github/workflows/uptime.yml` 已统一对齐现网 `nginx + cloudflared` 6 容器栈与 `/opt/cra-ssistant/.env`（旧未使用的本地 `cra-ssistant-postgres-1` 容器不再纳入生产编排与探活必选清单）。
 - [ ] **PII 主密钥多版本与轮换机制（P1-c）**：实现 `PII_ENCRYPTION_KEYS` 多版本支持与轮换脚本后补齐第 3 节轮换操作步骤。

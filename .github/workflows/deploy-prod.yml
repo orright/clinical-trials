@@ -13,6 +13,11 @@ on:
         required: false
         default: false
         type: boolean
+      env_file:
+        description: "Optional override path for production env file (default: auto-detect /opt/cra-ssistant/.env)"
+        required: false
+        default: ""
+        type: string
   push:
     branches: [main]
 
@@ -64,14 +69,22 @@ jobs:
           PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
           PROD_SSH_PORT: ${{ secrets.PROD_SSH_PORT }}
           PROD_APP_DIR: ${{ secrets.PROD_APP_DIR }}
+          PROD_ENV_FILE: ${{ secrets.PROD_ENV_FILE }}
           PROD_SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
           DEPLOY_BRANCH: ${{ inputs.branch || 'main' }}
           SKIP_MIGRATE: ${{ inputs.skip_migrate == true && '1' || '0' }}
+          INPUT_ENV_FILE: ${{ inputs.env_file || '' }}
         run: |
           set -Eeuo pipefail
 
+          if [[ ! "${DEPLOY_BRANCH}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid DEPLOY_BRANCH format: ${DEPLOY_BRANCH}"
+            exit 1
+          fi
+
           SSH_PORT="${PROD_SSH_PORT:-22}"
           APP_DIR="${PROD_APP_DIR:-/opt/cra-ssistant}"
+          TARGET_ENV_FILE="${INPUT_ENV_FILE:-${PROD_ENV_FILE:-}}"
           KEY_PATH="${RUNNER_TEMP}/prod_deploy_key"
           KNOWN_HOSTS_PATH="${RUNNER_TEMP}/prod_known_hosts"
 
@@ -84,6 +97,8 @@ jobs:
             ssh-keyscan -p "${SSH_PORT}" -H "${PROD_SSH_HOST}" > "${KNOWN_HOSTS_PATH}"
           fi
 
+          # Pull target branch before invoking ./infra/deploy.sh so updates to deploy.sh
+          # and docker-compose.prod.yml take effect immediately on the same deploy run.
           ssh \
             -i "${KEY_PATH}" \
             -p "${SSH_PORT}" \
@@ -94,17 +109,60 @@ jobs:
             -o ServerAliveInterval=30 \
             -o ServerAliveCountMax=20 \
             "${PROD_SSH_USER}@${PROD_SSH_HOST}" \
-            "bash -lc 'cd \"${APP_DIR}\" && DEPLOY_BRANCH=\"${DEPLOY_BRANCH}\" SKIP_MIGRATE=\"${SKIP_MIGRATE}\" ./infra/deploy.sh'"
+            bash -s -- "${APP_DIR}" "${DEPLOY_BRANCH}" "${SKIP_MIGRATE}" "${TARGET_ENV_FILE}" <<'REMOTE_EOF'
+          set -Eeuo pipefail
+          APP_DIR="$1"
+          DEPLOY_BRANCH="$2"
+          SKIP_MIGRATE="$3"
+          ENV_FILE_ARG="${4:-}"
 
-      - name: Verify public HTTPS health endpoint
+          cd "${APP_DIR}"
+
+          if [[ -w "${APP_DIR}/.git" ]]; then
+            GIT_CMD=(git)
+          elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            GIT_CMD=(sudo -n git)
+          else
+            GIT_CMD=(git)
+          fi
+
+          PREV_SHA="$("${GIT_CMD[@]}" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
+          echo "[remote] Updating ${APP_DIR} to origin/${DEPLOY_BRANCH} (previous HEAD: ${PREV_SHA})..."
+          "${GIT_CMD[@]}" fetch --prune origin
+          "${GIT_CMD[@]}" checkout "${DEPLOY_BRANCH}"
+          "${GIT_CMD[@]}" pull --ff-only origin "${DEPLOY_BRANCH}"
+
+          DEPLOY_ENV=(
+            "DEPLOY_BRANCH=${DEPLOY_BRANCH}"
+            "SKIP_GIT_PULL=1"
+            "SKIP_MIGRATE=${SKIP_MIGRATE}"
+            "PREV_GIT_SHA=${PREV_SHA}"
+          )
+          if [[ -n "${ENV_FILE_ARG}" ]]; then
+            DEPLOY_ENV+=("ENV_FILE=${ENV_FILE_ARG}")
+          fi
+
+          exec env "${DEPLOY_ENV[@]}" ./infra/deploy.sh
+          REMOTE_EOF
+
+      - name: Verify public HTTPS health and readiness endpoints
         if: steps.check_secrets.outputs.ready == 'true'
         env:
           HEALTH_URL: ${{ secrets.PROD_HEALTHCHECK_URL }}
         run: |
-          TARGET_URL="${HEALTH_URL:-https://crassistant.com/api/v1/health}"
-          echo "Checking public health endpoint: ${TARGET_URL}"
-          curl -fsS --retry 5 --retry-delay 3 --max-time 10 "${TARGET_URL}"
-          echo ""
+          set -Eeuo pipefail
+          if [[ -n "${HEALTH_URL}" ]]; then
+            echo "Checking configured public health endpoint: ${HEALTH_URL}"
+            curl -fsS --retry 5 --retry-delay 3 --max-time 15 "${HEALTH_URL}"
+            echo ""
+          else
+            echo "Checking public health endpoint: https://crassistant.com/api/v1/health"
+            curl -fsS --retry 5 --retry-delay 3 --max-time 15 "https://crassistant.com/api/v1/health"
+            echo ""
+            echo "Checking public readiness endpoint: https://crassistant.com/api/v1/ready"
+            curl -fsS --retry 5 --retry-delay 3 --max-time 15 "https://crassistant.com/api/v1/ready"
+            echo ""
+          fi
 
       - name: Clean up temporary SSH credentials
         if: always()

@@ -214,7 +214,6 @@ jobs:
               "cra-ssistant-nginx-1"
               "cra-ssistant-cloudflared-1"
               "cra-ssistant-redis-1"
-              "cra-ssistant-postgres-1"
             )
 
             missing_containers=()
