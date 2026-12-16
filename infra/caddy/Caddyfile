@@ -1,0 +1,52 @@
+{
+	email {$ACME_EMAIL:ops@crassistant.com}
+}
+
+{$SITE_ADDRESS:crassistant.com} {
+	# 默认使用 Caddy 自动签发并续期 Let's Encrypt TLS 证书，满足 Cloudflare SSL Full (Strict)。
+	# 如使用 Cloudflare Origin CA（15 年有效期源站证书），请将证书放入 infra/certs/
+	# 并在 docker-compose.prod.yml 中挂载 ./certs:/etc/caddy/certs:ro 后取消下行注释：
+	# tls /etc/caddy/certs/origin.pem /etc/caddy/certs/origin.key
+
+	encode zstd gzip
+
+	request_body {
+		max_size 80MB
+	}
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# SSE 实时事件流必须禁用缓冲并配置长读超时
+	@sse path_regexp sse ^/api/v1/.*/events$
+	handle @sse {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+			header_down X-Accel-Buffering "no"
+			transport http {
+				read_timeout 3600s
+				write_timeout 3600s
+			}
+		}
+	}
+
+	# 同域 API 代理：/api/* -> backend:8000
+	handle /api/* {
+		reverse_proxy backend:8000 {
+			transport http {
+				read_timeout 180s
+				write_timeout 180s
+			}
+		}
+	}
+
+	# 前端 Next.js 应用：/* -> frontend:3000
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

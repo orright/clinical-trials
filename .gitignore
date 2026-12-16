@@ -1,8 +1,13 @@
 # Environment & secrets
 .env
 .env.local
+.env.prod
 .env.*.local
+infra/.env.prod
+infra/certs/*.pem
+infra/certs/*.key
 !/.env.example
+!infra/.env.prod.example
 
 # Python
 __pycache__/
