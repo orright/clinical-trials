@@ -141,8 +141,8 @@ main() {
   cd "${APP_DIR}"
 
   local prev_sha="${PREV_GIT_SHA:-unknown}"
-  if [[ "${prev_sha}" == "unknown" ]] && command -v git >/dev/null 2>&1 && run_git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    prev_sha="$(run_git rev-parse --short HEAD)"
+  if [[ "${prev_sha}" == "unknown" ]] && [[ "${SKIP_GIT_PULL}" != "1" || -z "${DEPLOY_SHA}" ]]; then
+    prev_sha="$(safe_git_head_short "unknown")"
   fi
 
   if [[ "${SKIP_GIT_PULL}" != "1" ]]; then
@@ -202,11 +202,12 @@ main() {
     else
       fail "Invalid DEPLOY_SHA format: ${DEPLOY_SHA}"
     fi
-  elif command -v git >/dev/null 2>&1 && run_git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    deploy_sha="$(run_git rev-parse --short HEAD)"
   else
-    deploy_sha="latest"
-    log "Notice: DEPLOY_SHA not provided and ${APP_DIR} is not a git worktree; falling back to IMAGE_TAG=latest."
+    deploy_sha="$(safe_git_head_short "")"
+    if [[ -z "${deploy_sha}" ]]; then
+      deploy_sha="latest"
+      log "Notice: DEPLOY_SHA not provided and ${APP_DIR} has no readable git HEAD; falling back to IMAGE_TAG=latest."
+    fi
   fi
   IMAGE_TAG="${deploy_sha}"
   export IMAGE_TAG
