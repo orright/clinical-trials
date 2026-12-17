@@ -2,38 +2,62 @@
 
 FROM python:3.12-slim AS builder
 
-ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
-ARG PIP_TRUSTED_HOST=mirrors.aliyun.com
+ARG UV_DEFAULT_INDEX=""
+ARG UV_HTTP_TIMEOUT="180"
+ARG PIP_INDEX_URL=""
+ARG PIP_TRUSTED_HOST=""
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
-    UV_DEFAULT_INDEX=${PIP_INDEX_URL} \
-    UV_HTTP_TIMEOUT=120 \
-    PIP_INDEX_URL=${PIP_INDEX_URL} \
-    PIP_TRUSTED_HOST=${PIP_TRUSTED_HOST}
+    UV_HTTP_TIMEOUT=${UV_HTTP_TIMEOUT}
 
-RUN pip install --no-cache-dir --default-timeout=120 \
-    -i "${PIP_INDEX_URL}" --trusted-host "${PIP_TRUSTED_HOST}" uv
+RUN INDEX_URL="${PIP_INDEX_URL:-${UV_DEFAULT_INDEX}}" \
+    && if [ -n "${INDEX_URL}" ]; then \
+         TRUSTED_ARGS=""; \
+         if [ -n "${PIP_TRUSTED_HOST}" ]; then TRUSTED_ARGS="--trusted-host ${PIP_TRUSTED_HOST}"; fi; \
+         pip install --no-cache-dir --default-timeout="${UV_HTTP_TIMEOUT}" \
+           -i "${INDEX_URL}" ${TRUSTED_ARGS} uv; \
+       else \
+         pip install --no-cache-dir --default-timeout="${UV_HTTP_TIMEOUT}" uv; \
+       fi
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+# `uv sync --frozen` fetches directly from hardcoded files.pythonhosted.org URLs in uv.lock,
+# ignoring UV_DEFAULT_INDEX. When UV_DEFAULT_INDEX is set (e.g. domestic PyPI mirror), export the
+# frozen dependency set with SHA-256 hashes and install via `uv pip install --require-hashes`
+# so wheels are downloaded from the configured mirror while preserving strict lockfile integrity.
+RUN if [ -n "${UV_DEFAULT_INDEX}" ]; then \
+      export UV_DEFAULT_INDEX="${UV_DEFAULT_INDEX}" \
+      && uv export -q --frozen --no-dev --no-emit-project --no-annotate --output-file /tmp/requirements.txt \
+      && uv venv /opt/venv \
+      && uv pip install --python /opt/venv/bin/python --no-deps --require-hashes \
+           --default-index "${UV_DEFAULT_INDEX}" -r /tmp/requirements.txt \
+      && rm -f /tmp/requirements.txt; \
+    else \
+      uv sync --frozen --no-dev --no-install-project; \
+    fi
 
 
 FROM python:3.12-slim AS runtime
 
-ARG APT_MIRROR=mirrors.aliyun.com
+ARG APT_MIRROR=""
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH"
 
 # Install CA certificates (required for Neon Postgres TLS & cloud APIs) and WeasyPrint + Noto CJK runtime libs
-RUN if [ -n "${APT_MIRROR}" ] && [ -f /etc/apt/sources.list.d/debian.sources ]; then \
-      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+RUN if [ -n "${APT_MIRROR}" ]; then \
+      if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+      fi; \
+      if [ -f /etc/apt/sources.list ]; then \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list; \
+      fi; \
     fi \
     && apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \

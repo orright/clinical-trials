@@ -2,18 +2,23 @@
 
 FROM node:22-alpine AS base
 
-ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG NPM_REGISTRY=""
 
-ENV NEXT_TELEMETRY_DISABLED=1 \
-    COREPACK_NPM_REGISTRY=${NPM_REGISTRY}
+ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN npm config set registry "${NPM_REGISTRY}" && npm install -g pnpm@10
+RUN if [ -n "${NPM_REGISTRY}" ]; then \
+      npm config set registry "${NPM_REGISTRY}"; \
+    fi \
+    && npm install -g pnpm@10
 
 
 FROM base AS deps
+ARG NPM_REGISTRY=""
 WORKDIR /app
 COPY package.json pnpm-lock.yaml ./
-RUN pnpm config set registry "${NPM_REGISTRY}" \
+RUN if [ -n "${NPM_REGISTRY}" ]; then \
+      pnpm config set registry "${NPM_REGISTRY}"; \
+    fi \
     && pnpm install --frozen-lockfile
 
 
