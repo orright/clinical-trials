@@ -56,14 +56,11 @@ Internal Docker Network (cra-ssistant_default):
 2. **防火墙与安全组**（云服务器控制台 + `ufw`/`firewalld`）：
    - **放行**：SSH 端口（建议限制来源 IP 或仅密钥登录）；Cloudflare Tunnel 采用出站连接，宿主机**无需对外开放 80/443 入站端口**。
    - **禁止对外放行**：`3000`、`6379`、`8000`、`8080`、`5432`（`docker-compose.prod.yml` 中 `api`、`web`、`nginx` 仅绑定 `127.0.0.1` 供本机健康检查，`redis` 不映射到宿主机）。
-3. **准备部署目录与免密 Git 拉取**：
+3. **准备部署目录**（支持 CI 自动通过 SSH `rsync`/`tar` 同步，无需在生产服务器配置 GitHub 远端凭据）：
    ```bash
    sudo mkdir -p /opt/cra-ssistant
-   sudo chown -R "$USER":"$USER" /opt/cra-ssistant
-   git clone <REPO_URL> /opt/cra-ssistant
-   cd /opt/cra-ssistant
-   git checkout main
    ```
+   > 如需在服务器上手动通过 Git 拉取发布，可配置免密 `origin` 后执行 `./infra/deploy.sh`；默认 CI 自动化发布由 GitHub Actions Runner 检出代码后直接经 SSH 同步至 `/opt/cra-ssistant`（严格排除 `.env`、`.env.*`、`*.bak*`、`.last_good_image_tag`、`.git` 等生产运行态文件）并传入 `SKIP_GIT_PULL=1` 与 `DEPLOY_SHA` 执行发布。
 
 ---
 
@@ -150,7 +147,11 @@ Internal Docker Network (cra-ssistant_default):
 仓库已内置两条工作流：
 
 - **`.github/workflows/ci.yml`**：PR 与推送 `main` 时自动运行后端（`ruff`、`pyright`、`alembic upgrade head`、`pytest`）、前端（`pnpm typecheck`、`lint`、`build`）与基础设施配置校验。
-- **`.github/workflows/deploy-prod.yml`**：支持手动 `workflow_dispatch` 触发，并在推送 `main` 时自动部署（若尚未配置必填 SSH Secrets，推送 `main` 时会自动跳过部署而不阻断合并；手动触发时则会明确报错提示）。
+- **`.github/workflows/deploy-prod.yml`**：支持手动 `workflow_dispatch`（可指定 `branch`/tag/commit、`skip_migrate`、`env_file`）并在推送 `main` 时自动部署：
+  1. 在 GitHub Actions Runner 上使用 `actions/checkout@v4` 检出目标提交；
+  2. 通过 SSH（优先 `rsync --delete`，远端无 `rsync` 时自动回退 `tar | ssh`，按需自动启用 `sudo -n`）将仓库代码同步至 `${PROD_APP_DIR:-/opt/cra-ssistant}`，**严格排除** `.env`、`.env.*`、`*.bak*`、`.last_good_image_tag`、`.git`、`infra/certs/` 等运行态文件，确保绝不覆盖或误删生产密钥；
+  3. 同步完成后在远端执行 `SKIP_GIT_PULL=1 DEPLOY_SHA=<7位SHA> bash ./infra/deploy.sh` 完成镜像构建、Alembic 迁移、滚动更新、本机 `/api/v1/ready` 验收及失败自动回滚，最后校验公网 HTTPS 健康与就绪端点。
+  （若尚未配置必填 SSH Secrets，推送 `main` 时会自动跳过部署而不阻断合并；手动触发时则会明确报错提示。）
 
 ### 需要配置的 GitHub Repository Secrets
 

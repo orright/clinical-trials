@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: "Git branch to deploy on the production server"
+        description: "Git ref (branch, tag, or commit SHA) to deploy to production"
         required: false
         default: "main"
         type: string
@@ -61,7 +61,13 @@ jobs:
 
           echo "ready=true" >> "${GITHUB_OUTPUT}"
 
-      - name: Run remote deploy script via SSH
+      - name: Checkout repository
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch || github.sha }}
+
+      - name: Sync code via SSH and run remote deploy script
         if: steps.check_secrets.outputs.ready == 'true'
         env:
           PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
@@ -77,16 +83,21 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          if [[ ! "${DEPLOY_BRANCH}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
-            echo "::error::Invalid DEPLOY_BRANCH format: ${DEPLOY_BRANCH}"
+          SSH_PORT="${PROD_SSH_PORT:-22}"
+          APP_DIR="${PROD_APP_DIR:-/opt/cra-ssistant}"
+          APP_DIR="${APP_DIR%/}"
+          if [[ -z "${APP_DIR}" || "${APP_DIR}" == "/" ]]; then
+            echo "::error::Refusing to sync to unsafe APP_DIR='${APP_DIR}'"
             exit 1
           fi
 
-          SSH_PORT="${PROD_SSH_PORT:-22}"
-          APP_DIR="${PROD_APP_DIR:-/opt/cra-ssistant}"
           TARGET_ENV_FILE="${INPUT_ENV_FILE:-${PROD_ENV_FILE:-}}"
+          DEPLOY_SHA="$(git rev-parse --short=7 HEAD)"
+          echo "Deploying checked-out revision ${DEPLOY_SHA} (ref: ${DEPLOY_BRANCH}) to ${APP_DIR}"
+
           KEY_PATH="${RUNNER_TEMP}/prod_deploy_key"
           KNOWN_HOSTS_PATH="${RUNNER_TEMP}/prod_known_hosts"
+          SSH_WRAPPER="${RUNNER_TEMP}/prod_ssh.sh"
 
           umask 077
           printf '%s\n' "${PROD_SSH_KEY}" > "${KEY_PATH}"
@@ -97,9 +108,9 @@ jobs:
             ssh-keyscan -p "${SSH_PORT}" -H "${PROD_SSH_HOST}" > "${KNOWN_HOSTS_PATH}"
           fi
 
-          # Pull target branch before invoking ./infra/deploy.sh so updates to deploy.sh
-          # and docker-compose.prod.yml take effect immediately on the same deploy run.
-          ssh \
+          cat > "${SSH_WRAPPER}" <<EOF
+          #!/usr/bin/env bash
+          exec ssh \
             -i "${KEY_PATH}" \
             -p "${SSH_PORT}" \
             -o BatchMode=yes \
@@ -108,41 +119,117 @@ jobs:
             -o ConnectTimeout=15 \
             -o ServerAliveInterval=30 \
             -o ServerAliveCountMax=20 \
-            "${PROD_SSH_USER}@${PROD_SSH_HOST}" \
-            bash -s -- "${APP_DIR}" "${DEPLOY_BRANCH}" "${SKIP_MIGRATE}" "${TARGET_ENV_FILE}" <<'REMOTE_EOF'
+            "\$@"
+          EOF
+          chmod 700 "${SSH_WRAPPER}"
+
+          # Probe remote rsync & sudo capabilities and ensure target APP_DIR exists
+          REMOTE_CAPS="$("${SSH_WRAPPER}" "${PROD_SSH_USER}@${PROD_SSH_HOST}" bash -s -- "${APP_DIR}" <<'PREP_EOF'
+          set -Eeuo pipefail
+          APP_DIR="$1"
+          has_rsync=0
+          command -v rsync >/dev/null 2>&1 && has_rsync=1
+          if [[ ! -d "${APP_DIR}" ]]; then
+            if [[ "$(id -u)" -ne 0 ]] && command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+              sudo -n mkdir -p "${APP_DIR}"
+            else
+              mkdir -p "${APP_DIR}"
+            fi
+          fi
+          use_sudo_rsync=0
+          if [[ "${has_rsync}" == "1" && "$(id -u)" -ne 0 ]] && command -v sudo >/dev/null 2>&1 && sudo -n rsync --version >/dev/null 2>&1; then
+            use_sudo_rsync=1
+          fi
+          use_sudo_tar=0
+          if [[ "$(id -u)" -ne 0 ]] && command -v sudo >/dev/null 2>&1 && sudo -n tar --version >/dev/null 2>&1; then
+            use_sudo_tar=1
+          fi
+          printf 'HAS_RSYNC=%d\nUSE_SUDO_RSYNC=%d\nUSE_SUDO_TAR=%d\n' \
+            "${has_rsync}" "${use_sudo_rsync}" "${use_sudo_tar}"
+          PREP_EOF
+          )"
+
+          HAS_RSYNC="$(printf '%s\n' "${REMOTE_CAPS}" | awk -F= '/^HAS_RSYNC=/{print $2; exit}')"
+          USE_SUDO_RSYNC="$(printf '%s\n' "${REMOTE_CAPS}" | awk -F= '/^USE_SUDO_RSYNC=/{print $2; exit}')"
+          USE_SUDO_TAR="$(printf '%s\n' "${REMOTE_CAPS}" | awk -F= '/^USE_SUDO_TAR=/{print $2; exit}')"
+
+          # Strictly exclude production runtime files (.env, backups, rollback tag, certs, git metadata)
+          # so rsync --delete / tar extraction NEVER overwrites or deletes live secrets/state.
+          SYNC_EXCLUDES=(
+            ".git"
+            ".env"
+            ".env.*"
+            "*.bak"
+            "*.bak*"
+            ".last_good_image_tag"
+            "infra/.last_good_image_tag"
+            "infra/certs/"
+            "docker-compose.override.yml"
+            "infra/docker-compose.override.yml"
+            "backend/.venv/"
+            "frontend/node_modules/"
+            "frontend/.next/"
+            "__pycache__/"
+            ".pytest_cache/"
+            "*.pyc"
+          )
+
+          if [[ "${HAS_RSYNC}" == "1" ]] && command -v rsync >/dev/null 2>&1; then
+            RSYNC_ARGS=(
+              -rlptz
+              --delete
+              --omit-dir-times
+              --no-owner
+              --no-group
+              -e "${SSH_WRAPPER}"
+            )
+            if [[ "${USE_SUDO_RSYNC}" == "1" ]]; then
+              RSYNC_ARGS+=(--rsync-path="sudo -n rsync")
+            fi
+            for pat in "${SYNC_EXCLUDES[@]}"; do
+              RSYNC_ARGS+=(--exclude="${pat}")
+            done
+            echo "Syncing repository to ${APP_DIR} via rsync (use_sudo=${USE_SUDO_RSYNC})..."
+            rsync "${RSYNC_ARGS[@]}" ./ "${PROD_SSH_USER}@${PROD_SSH_HOST}:${APP_DIR}/"
+          else
+            TAR_ARGS=()
+            for pat in "${SYNC_EXCLUDES[@]}"; do
+              TAR_ARGS+=(--exclude="${pat}")
+            done
+            echo "Remote rsync unavailable; syncing repository to ${APP_DIR} via tar over SSH (use_sudo=${USE_SUDO_TAR})..."
+            printf -v QUOTED_APP_DIR '%q' "${APP_DIR}"
+            if [[ "${USE_SUDO_TAR}" == "1" ]]; then
+              REMOTE_TAR_CMD="sudo -n tar -xzf - --no-same-owner -C ${QUOTED_APP_DIR}"
+            else
+              REMOTE_TAR_CMD="tar -xzf - --no-same-owner -C ${QUOTED_APP_DIR}"
+            fi
+            tar -czf - "${TAR_ARGS[@]}" . | \
+              "${SSH_WRAPPER}" "${PROD_SSH_USER}@${PROD_SSH_HOST}" "${REMOTE_TAR_CMD}"
+          fi
+
+          # Run synced deploy.sh with SKIP_GIT_PULL=1 and checked-out DEPLOY_SHA
+          "${SSH_WRAPPER}" "${PROD_SSH_USER}@${PROD_SSH_HOST}" \
+            bash -s -- "${APP_DIR}" "${DEPLOY_BRANCH}" "${DEPLOY_SHA}" "${SKIP_MIGRATE}" "${TARGET_ENV_FILE}" <<'REMOTE_EOF'
           set -Eeuo pipefail
           APP_DIR="$1"
           DEPLOY_BRANCH="$2"
-          SKIP_MIGRATE="$3"
-          ENV_FILE_ARG="${4:-}"
+          DEPLOY_SHA="$3"
+          SKIP_MIGRATE="$4"
+          ENV_FILE_ARG="${5:-}"
 
           cd "${APP_DIR}"
 
-          if [[ -w "${APP_DIR}/.git" ]]; then
-            GIT_CMD=(git)
-          elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-            GIT_CMD=(sudo -n git)
-          else
-            GIT_CMD=(git)
-          fi
-
-          PREV_SHA="$("${GIT_CMD[@]}" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
-          echo "[remote] Updating ${APP_DIR} to origin/${DEPLOY_BRANCH} (previous HEAD: ${PREV_SHA})..."
-          "${GIT_CMD[@]}" fetch --prune origin
-          "${GIT_CMD[@]}" checkout "${DEPLOY_BRANCH}"
-          "${GIT_CMD[@]}" pull --ff-only origin "${DEPLOY_BRANCH}"
-
           DEPLOY_ENV=(
             "DEPLOY_BRANCH=${DEPLOY_BRANCH}"
+            "DEPLOY_SHA=${DEPLOY_SHA}"
             "SKIP_GIT_PULL=1"
             "SKIP_MIGRATE=${SKIP_MIGRATE}"
-            "PREV_GIT_SHA=${PREV_SHA}"
           )
           if [[ -n "${ENV_FILE_ARG}" ]]; then
             DEPLOY_ENV+=("ENV_FILE=${ENV_FILE_ARG}")
           fi
 
-          exec env "${DEPLOY_ENV[@]}" ./infra/deploy.sh
+          exec env "${DEPLOY_ENV[@]}" bash ./infra/deploy.sh
           REMOTE_EOF
 
       - name: Verify public HTTPS health and readiness endpoints
@@ -166,4 +253,4 @@ jobs:
 
       - name: Clean up temporary SSH credentials
         if: always()
-        run: rm -f "${RUNNER_TEMP}/prod_deploy_key" "${RUNNER_TEMP}/prod_known_hosts"
+        run: rm -f "${RUNNER_TEMP}/prod_deploy_key" "${RUNNER_TEMP}/prod_known_hosts" "${RUNNER_TEMP}/prod_ssh.sh"

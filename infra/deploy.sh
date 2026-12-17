@@ -12,7 +12,8 @@ set -Eeuo pipefail
 #   ENV_FILE=...                  生产 env 文件路径（默认优先 <repo>/.env，回退 <repo>/infra/.env.prod）
 #   COMPOSE_FILE=...              生产 compose 文件路径（默认 <repo>/infra/docker-compose.prod.yml）
 #   DEPLOY_BRANCH=main            拉取的目标分支（默认 main）
-#   SKIP_GIT_PULL=0               设为 1 时跳过 git pull（适用于 CI 预拉取或手工检出特定 tag/commit）
+#   DEPLOY_SHA=...                发布版本 SHA/标签（CI 通过 SSH 同步代码且目标目录非 Git 仓库时传入，优先用作 IMAGE_TAG）
+#   SKIP_GIT_PULL=0               设为 1 时跳过 git pull（适用于 CI 同步代码或手工检出特定 tag/commit）
 #   SKIP_MIGRATE=0                设为 1 时跳过 alembic upgrade head
 #   SKIP_NEON_SNAPSHOT=0          设为 1 时跳过迁移前 Neon 分支/快照钩子
 #   NEON_SNAPSHOT_ENABLED=1       设为 0/false 时关闭迁移前 Neon 快照（无凭据时也会自动跳过并提示）
@@ -39,6 +40,7 @@ ENV_FILE="${ENV_FILE:-}"
 LAST_GOOD_TAG_FILE="${LAST_GOOD_TAG_FILE:-${APP_DIR}/infra/.last_good_image_tag}"
 
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-main}"
+DEPLOY_SHA="${DEPLOY_SHA:-}"
 SKIP_GIT_PULL="${SKIP_GIT_PULL:-0}"
 SKIP_MIGRATE="${SKIP_MIGRATE:-0}"
 SKIP_NEON_SNAPSHOT="${SKIP_NEON_SNAPSHOT:-0}"
@@ -139,7 +141,7 @@ main() {
   cd "${APP_DIR}"
 
   local prev_sha="${PREV_GIT_SHA:-unknown}"
-  if [[ "${prev_sha}" == "unknown" ]] && run_git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if [[ "${prev_sha}" == "unknown" ]] && command -v git >/dev/null 2>&1 && run_git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     prev_sha="$(run_git rev-parse --short HEAD)"
   fi
 
@@ -162,6 +164,7 @@ main() {
         COMPOSE_FILE="${COMPOSE_FILE}" \
         LAST_GOOD_TAG_FILE="${LAST_GOOD_TAG_FILE}" \
         DEPLOY_BRANCH="${DEPLOY_BRANCH}" \
+        DEPLOY_SHA="${DEPLOY_SHA}" \
         SKIP_MIGRATE="${SKIP_MIGRATE}" \
         SKIP_NEON_SNAPSHOT="${SKIP_NEON_SNAPSHOT}" \
         SKIP_HEALTHCHECK="${SKIP_HEALTHCHECK}" \
@@ -188,9 +191,22 @@ main() {
     log "Detected previous deployed image tag: ${prev_image_tag}"
   fi
 
-  local deploy_sha="latest"
-  if run_git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  local deploy_sha=""
+  if [[ -n "${DEPLOY_SHA}" ]]; then
+    local clean_sha
+    clean_sha="$(printf '%s' "${DEPLOY_SHA}" | tr -d '[:space:]')"
+    if [[ "${clean_sha}" =~ ^[0-9a-fA-F]{8,40}$ ]]; then
+      deploy_sha="${clean_sha:0:7}"
+    elif [[ "${clean_sha}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+      deploy_sha="${clean_sha}"
+    else
+      fail "Invalid DEPLOY_SHA format: ${DEPLOY_SHA}"
+    fi
+  elif command -v git >/dev/null 2>&1 && run_git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     deploy_sha="$(run_git rev-parse --short HEAD)"
+  else
+    deploy_sha="latest"
+    log "Notice: DEPLOY_SHA not provided and ${APP_DIR} is not a git worktree; falling back to IMAGE_TAG=latest."
   fi
   IMAGE_TAG="${deploy_sha}"
   export IMAGE_TAG

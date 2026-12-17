@@ -90,8 +90,9 @@ exit 0
 
     env = _base_env(stub_bin, env_file, last_good)
     env.pop("ENV_FILE", None)
+    env["DEPLOY_SHA"] = "7e03bfd4c81234567890abcdef1234567890abcd"
 
-    # Pass --env-file CLI flag to verify CLI override + absolute ENV_FILE export to docker compose
+    # Verify --env-file CLI override, absolute ENV_FILE export, and DEPLOY_SHA image tagging
     proc = subprocess.run(
         ["bash", str(DEPLOY_SCRIPT), "--env-file", str(env_file)],
         cwd=str(REPO_ROOT),
@@ -102,9 +103,10 @@ exit 0
     )
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     assert "skipping pre-migration Neon branch snapshot" in proc.stdout
-    assert last_good.exists() and len(last_good.read_text(encoding="utf-8").strip()) > 0
+    assert last_good.read_text(encoding="utf-8").strip() == "7e03bfd"
     log_text = docker_log.read_text(encoding="utf-8")
     assert f"ENV_FILE={env_file}" in log_text
+    assert "IMAGE_TAG=7e03bfd" in log_text
     assert "run --rm --no-deps api alembic upgrade head" in log_text
     assert "up -d api worker web nginx cloudflared" in log_text
     assert "exec -T nginx nginx -s reload" in log_text
@@ -440,8 +442,22 @@ exit 0
     assert bad_api_base.returncode != 0
     assert "NEXT_PUBLIC_API_BASE_URL" in bad_api_base.stderr
 
-    # 4. Valid env + Neon snapshot curl network failure -> HTTP 000 (NOT 000000), no alembic run
+    # 4. Invalid DEPLOY_SHA must be rejected up front
     _write_valid_env(env_file, use_multiversion_keys=True)
+    bad_sha_env = dict(env)
+    bad_sha_env["DEPLOY_SHA"] = "bad/sha value"
+    bad_sha_proc = subprocess.run(
+        ["bash", str(DEPLOY_SCRIPT)],
+        cwd=str(REPO_ROOT),
+        env=bad_sha_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_sha_proc.returncode != 0
+    assert "Invalid DEPLOY_SHA" in bad_sha_proc.stderr
+
+    # 5. Valid env + Neon snapshot curl network failure -> HTTP 000 (NOT 000000), no alembic run
     env["NEON_API_KEY"] = "synthetic_neon_key_secret"
     env["NEON_PROJECT_ID"] = "proj-fail-999"
 
