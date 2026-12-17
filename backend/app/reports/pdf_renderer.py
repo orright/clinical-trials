@@ -138,7 +138,6 @@ def _render_pdf_reportlab(report: ReportPayload) -> bytes:
         Spacer(1, 6),
     ]
 
-    icf_str = report.icf_date.isoformat() if report.icf_date else "未填写"
     overall_color = _impact_color(
         "excluded_fail"
         if report.overall_conclusion == "excluded_alert"
@@ -148,13 +147,13 @@ def _render_pdf_reportlab(report: ReportPayload) -> bytes:
     )
     sid_text = f"{xml_escape(report.screening_id)}（{xml_escape(report.workflow_status_zh)}）"
     demo_text = f"{xml_escape(report.derived_sex)} · {xml_escape(report.derived_age_label)}"
-    date_text = f"{xml_escape(icf_str)} / {report.screening_date.isoformat()}"
+    date_text = report.screening_date.isoformat()
     run_text = f"Run v{report.run_number} · {xml_escape(report.criteria_version_label)}"
     summary_data = [
         [
             Paragraph(f"<b>受试者筛选号</b><br/>{sid_text}", s_cell),
             Paragraph(f"<b>人口学派生特征</b><br/>{demo_text}", s_cell),
-            Paragraph(f"<b>ICF / 筛选基准日</b><br/>{date_text}", s_cell),
+            Paragraph(f"<b>审核日期</b><br/>{date_text}", s_cell),
             Paragraph(f"<b>审核轮次</b><br/>{run_text}", s_cell),
         ],
         [

@@ -278,8 +278,7 @@ export function SubjectInfoPanel({
             "人口学派生特征",
             `${caseDetail.derived_sex || "已解析"} · ${caseDetail.derived_age_label || "待核对人口学"}`,
           ],
-          ["ICF 知情同意日期", caseDetail.icf_date ?? "未填写"],
-          ["筛选基准日期", caseDetail.screening_date],
+          ["审核日期", caseDetail.screening_date],
           [
             "上传与质检统计",
             `${caseDetail.document_count} 份文件 · 有效 ${caseDetail.valid_pages}/${caseDetail.total_pages} 页（滤除 ${caseDetail.filtered_pages} 页）`,

@@ -263,7 +263,7 @@ export function useWorkspaceState() {
           actionLabel: "新建受试者筛查档案",
           actionCode: "CASE_CREATED",
           target: `${created.caseId} · ${created.runLabel}`,
-          detail: `按筛选号建档（ICF ${created.icfDate}，筛选日 ${created.screeningDate}）`,
+          detail: `按筛选号建档（审核日期 ${created.screeningDate}）`,
         };
         return {
           ...prev,
@@ -431,7 +431,7 @@ export function buildReportMarkdown(
     `- **试验方案**：${ACTIVE_STUDY.code}（${ACTIVE_STUDY.version}）`,
     `- **研究中心**：${caseSummary.siteName}`,
     `- **受试者筛选号**：${caseSummary.caseId}（严格脱敏，不含真实姓名）`,
-    `- **人口学与锚点**：${caseSummary.sex} · ${caseSummary.ageLabel} · ICF ${caseSummary.icfDate} · 筛选日 ${caseSummary.screeningDate}`,
+    `- **人口学与审核日期**：${caseSummary.sex} · ${caseSummary.ageLabel} · 审核日期 ${caseSummary.screeningDate}`,
     `- **审核轮次快照**：${caseSummary.runLabel}（共 ${caseSummary.totalPages} 页，有效 ${caseSummary.validPages} 页，过滤 ${caseSummary.filteredNoisePages} 页误拍/重复页）`,
     `- **总体初筛结论**：**${conclusion}**`,
     ``,

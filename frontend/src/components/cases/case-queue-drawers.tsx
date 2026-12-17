@@ -15,10 +15,8 @@ interface UploadDrawerProps {
   onSiteChange: (siteId: string) => void;
   screeningId: string;
   onScreeningIdChange: (v: string) => void;
-  icfDate: string;
-  onIcfDateChange: (v: string) => void;
-  screeningDate: string;
-  onScreeningDateChange: (v: string) => void;
+  auditDate: string;
+  onAuditDateChange: (v: string) => void;
   selectedFiles: File[];
   onFilesChange: (files: File[]) => void;
   submitting: boolean;
@@ -37,10 +35,8 @@ export function CaseUploadDrawer({
   onSiteChange,
   screeningId,
   onScreeningIdChange,
-  icfDate,
-  onIcfDateChange,
-  screeningDate,
-  onScreeningDateChange,
+  auditDate,
+  onAuditDateChange,
   selectedFiles,
   onFilesChange,
   submitting,
@@ -82,7 +78,7 @@ export function CaseUploadDrawer({
             新建受试者案例并上传资料
           </h2>
           <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
-            严禁以真实姓名建档，仅填筛选号与锚点日期
+            严禁以真实姓名建档，仅填筛选号与审核日期
           </p>
         </div>
         <Button variant="ghost" size="sm" onClick={onClose}>
@@ -119,26 +115,16 @@ export function CaseUploadDrawer({
           />
         </label>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <label className="block">
-            <span className="font-semibold text-[var(--ink-primary)]">ICF 签署日期</span>
-            <input
-              type="date"
-              value={icfDate}
-              onChange={(e) => onIcfDateChange(e.target.value)}
-              className="font-mono-num mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] px-2.5 text-[12px]"
-            />
-          </label>
-          <label className="block">
-            <span className="font-semibold text-[var(--ink-primary)]">筛选基准日期 *</span>
-            <input
-              type="date"
-              value={screeningDate}
-              onChange={(e) => onScreeningDateChange(e.target.value)}
-              className="font-mono-num mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] px-2.5 text-[12px]"
-            />
-          </label>
-        </div>
+        <label className="block">
+          <span className="font-semibold text-[var(--ink-primary)]">审核日期 *</span>
+          <input
+            type="date"
+            required
+            value={auditDate}
+            onChange={(e) => onAuditDateChange(e.target.value)}
+            className="font-mono-num mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[13px]"
+          />
+        </label>
 
         <div
           onDragOver={(e) => e.preventDefault()}

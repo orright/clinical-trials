@@ -20,7 +20,6 @@ export interface QueueRowItem {
   criteriaVersion: string;
   sex: string;
   ageLabel: string;
-  icfDate: string;
   screeningDate: string;
   totalPages: number;
   validPages: number;
@@ -97,7 +96,7 @@ export function CaseQueueTable({
                       </span>
                     </div>
                     <div className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
-                      {item.sex} · {item.ageLabel} · 筛选日{" "}
+                      {item.sex} · {item.ageLabel} · 审核日期{" "}
                       <span className="font-mono-num">{item.screeningDate}</span>
                     </div>
                   </div>
@@ -176,7 +175,7 @@ export function CaseQueueTable({
             <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">入选核查</th>
             <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">排除核查</th>
             <th className="hidden whitespace-nowrap px-3.5 py-2.5 font-semibold lg:table-cell">
-              人口学 / 筛选日
+              人口学 / 审核日期
             </th>
             <th className="whitespace-nowrap px-3.5 py-2.5 text-right font-semibold">定稿 / 操作</th>
           </tr>
@@ -285,7 +284,7 @@ export function CaseQueueTable({
                     </div>
                   </td>
 
-                  {/* Demographics & Screening Date */}
+                  {/* Demographics & Audit Date */}
                   <td className="hidden whitespace-nowrap px-3.5 py-3 text-[12px] text-[var(--ink-secondary)] lg:table-cell">
                     <span>
                       {item.sex} · {item.ageLabel}

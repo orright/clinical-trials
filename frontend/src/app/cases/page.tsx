@@ -39,6 +39,14 @@ import {
   resolveStudyVersionLabel,
 } from "@/lib/portal-context";
 
+function getTodayDateString(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function mapApiCaseToRow(
   item: ApiCaseSummary,
   versionLabel: string,
@@ -67,7 +75,6 @@ function mapApiCaseToRow(
         : item.document_count > 0
           ? "待核人口学"
           : "待上传"),
-    icfDate: item.icf_date ?? "-",
     screeningDate: item.screening_date,
     totalPages: item.total_pages,
     validPages: item.valid_pages,
@@ -102,8 +109,7 @@ function CasesDashboardInner() {
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [newScreeningId, setNewScreeningId] = useState("");
-  const [icfDate, setIcfDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [screeningDate, setScreeningDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [auditDate, setAuditDate] = useState(getTodayDateString);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
@@ -234,6 +240,10 @@ function CasesDashboardInner() {
       setUploadError("筛选号仅允许大写字母、数字与连字符（如 S01-0001），严禁输入患者真实姓名");
       return;
     }
+    if (!auditDate) {
+      setUploadError("请选择审核日期");
+      return;
+    }
     if (!activeStudy) {
       setUploadError("当前租户尚未创建试验项目，请先前往「项目管理」新建试验与研究中心");
       return;
@@ -250,8 +260,7 @@ function CasesDashboardInner() {
       setUploadProgress("正在创建受试者筛查档案…");
       const created = await createScreeningCaseApi(activeStudy.id, siteId, {
         screening_id: trimmed,
-        screening_date: screeningDate,
-        icf_date: icfDate || null,
+        screening_date: auditDate,
       });
 
       const uploadedCount = selectedFiles.length;
@@ -266,6 +275,7 @@ function CasesDashboardInner() {
       setUploadOpen(false);
       setSelectedFiles([]);
       setNewScreeningId("");
+      setAuditDate(getTodayDateString());
       setUploadFeedback(null);
       setUploadError(null);
       setQueueNotice(
@@ -486,10 +496,11 @@ function CasesDashboardInner() {
                 setNewScreeningId(v);
                 if (uploadError) setUploadError(null);
               }}
-              icfDate={icfDate}
-              onIcfDateChange={setIcfDate}
-              screeningDate={screeningDate}
-              onScreeningDateChange={setScreeningDate}
+              auditDate={auditDate}
+              onAuditDateChange={(v) => {
+                setAuditDate(v);
+                if (uploadError) setUploadError(null);
+              }}
               selectedFiles={selectedFiles}
               onFilesChange={setSelectedFiles}
               submitting={submitting}

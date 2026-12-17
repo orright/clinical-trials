@@ -190,7 +190,6 @@ def render_report_html(report: ReportPayload) -> str:
         for d in report.documents
     )
     gen_str = report.generated_at.strftime("%Y-%m-%d %H:%M UTC")
-    icf_str = report.icf_date.isoformat() if report.icf_date else "未填写"
     overall_cls = _impact_css_class(
         "excluded_fail"
         if report.overall_conclusion == "excluded_alert"
@@ -235,8 +234,8 @@ def render_report_html(report: ReportPayload) -> str:
         "<div class='summary-cell'><div class='label'>人口学派生特征</div>"
         f"<div class='val'>{escape(report.derived_sex)} · {escape(report.derived_age_label)}"
         "</div></div>"
-        "<div class='summary-cell'><div class='label'>ICF 签署 / 筛选基准日</div>"
-        f"<div class='val'>{escape(icf_str)} / {report.screening_date.isoformat()}</div></div>"
+        "<div class='summary-cell'><div class='label'>审核日期</div>"
+        f"<div class='val'>{report.screening_date.isoformat()}</div></div>"
         "<div class='summary-cell'><div class='label'>审核轮次与版本</div>"
         f"<div class='val'>Run v{report.run_number} · {escape(report.criteria_version_label)}"
         "</div></div></div>"
