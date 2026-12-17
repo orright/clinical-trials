@@ -194,7 +194,7 @@ async def create_screening_case(
         action_code="CASE_CREATED",
         action_label="新建受试者筛查档案",
         target_label=f"{site.code} · {case.screening_id}",
-        detail=f"按筛选号建档（筛选基准日 {case.screening_date.isoformat()}）",
+        detail=f"按筛选号建档（审核日期 {case.screening_date.isoformat()}）",
     )
     await db.commit()
     summary, docs = await _build_case_summary(db, case, {site.id: site})

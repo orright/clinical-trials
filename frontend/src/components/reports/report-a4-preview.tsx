@@ -120,9 +120,9 @@ export function ReportA4Preview({ report }: { report: ApiReportPayload }) {
           </div>
         </div>
         <div>
-          <div className="text-[var(--ink-muted)]">ICF 签署 / 筛选基准日</div>
+          <div className="text-[var(--ink-muted)]">审核日期</div>
           <div className="font-mono-num mt-0.5 font-semibold text-[var(--pass-ink)]">
-            {report.icf_date ?? "未填写"} / {report.screening_date}
+            {report.screening_date}
           </div>
         </div>
         <div>

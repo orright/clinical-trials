@@ -252,9 +252,8 @@ def render_report_markdown(report: ReportPayload) -> str:
         f"- **研究中心**：[{report.site_code}] {report.site_name}",
         f"- **受试者筛选号**：`{report.screening_id}`（已执行 PII 脱敏）",
         f"- **人口学派生特征**：{report.derived_sex} · {report.derived_age_label}",
-        f"- **ICF 签署核验**：{report.icf_date.isoformat() if report.icf_date else '未填写'}"
-        f"（{'已核验' if report.icf_verified else '待核验'}）",
-        f"- **筛选基准日期**：{report.screening_date.isoformat()}",
+        f"- **ICF 签署核验**：{'已核验' if report.icf_verified else '待核验'}",
+        f"- **审核日期**：{report.screening_date.isoformat()}",
         f"- **审核轮次快照**：Run v{report.run_number} · 标准版本 `{report.criteria_version_label}`"
         f" · 引擎 `{report.llm_provider}/{report.llm_model}`",
         f"- **案例流转状态**：{report.workflow_status_zh}",
