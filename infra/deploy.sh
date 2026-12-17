@@ -2,28 +2,40 @@
 set -Eeuo pipefail
 
 # ==============================================================================
-# CRA-ssistant 生产幂等发布脚本（含迁移前 Neon 快照钩子与失败自动回滚）
+# CRA-ssistant 生产幂等发布脚本（对齐现网 nginx + cloudflared + /opt/cra-ssistant/.env）
+# 含迁移前 Neon 快照钩子、/api/v1/ready 全链路探活与失败自动回滚
 #
 # 用法：
-#   ./infra/deploy.sh
+#   ./infra/deploy.sh [--env-file /opt/cra-ssistant/.env] [--branch main] [--skip-migrate]
 #
 # 可选环境变量：
+#   ENV_FILE=...                  生产 env 文件路径（默认优先 <repo>/.env，回退 <repo>/infra/.env.prod）
+#   COMPOSE_FILE=...              生产 compose 文件路径（默认 <repo>/infra/docker-compose.prod.yml）
 #   DEPLOY_BRANCH=main            拉取的目标分支（默认 main）
-#   SKIP_GIT_PULL=0               设为 1 时跳过 git pull（适用于手工检出特定 tag/commit）
+#   SKIP_GIT_PULL=0               设为 1 时跳过 git pull（适用于 CI 预拉取或手工检出特定 tag/commit）
 #   SKIP_MIGRATE=0                设为 1 时跳过 alembic upgrade head
 #   SKIP_NEON_SNAPSHOT=0          设为 1 时跳过迁移前 Neon 分支/快照钩子
 #   NEON_SNAPSHOT_ENABLED=1       设为 0/false 时关闭迁移前 Neon 快照（无凭据时也会自动跳过并提示）
 #   SKIP_HEALTHCHECK=0            设为 1 时跳过发布后 /ready 验收（仅紧急排障使用）
 #   SKIP_ROLLBACK=0               设为 1 时健康检查失败不自动回滚上一镜像标签
+#   SKIP_CLOUDFLARED=0            设为 1 时跳过 cloudflared 启动与校验（仅无隧道预发排障使用）
+#   REMOVE_ORPHANS=0              设为 1 时在 docker compose up 附加 --remove-orphans（默认 0 以免误删旧容器）
 #   HEALTH_TIMEOUT_SECONDS=120    健康检查等待超时秒数（默认 120）
-#   ENV_FILE=...                  生产 env 文件路径（默认 <repo>/infra/.env.prod）
 #   LAST_GOOD_TAG_FILE=...        上一健康镜像标签记录文件（默认 <repo>/infra/.last_good_image_tag）
 # ==============================================================================
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CALLER_PWD="$(pwd)"
+ORIG_ARGS=("$@")
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+SCRIPT_DIR="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd)"
 APP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-COMPOSE_FILE="${APP_DIR}/infra/docker-compose.prod.yml"
-ENV_FILE="${ENV_FILE:-${APP_DIR}/infra/.env.prod}"
+LIB_PATH="${SCRIPT_DIR}/deploy-lib.sh"
+
+# shellcheck source=infra/deploy-lib.sh
+source "${LIB_PATH}"
+
+COMPOSE_FILE="${COMPOSE_FILE:-${APP_DIR}/infra/docker-compose.prod.yml}"
+ENV_FILE="${ENV_FILE:-}"
 LAST_GOOD_TAG_FILE="${LAST_GOOD_TAG_FILE:-${APP_DIR}/infra/.last_good_image_tag}"
 
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-main}"
@@ -32,264 +44,143 @@ SKIP_MIGRATE="${SKIP_MIGRATE:-0}"
 SKIP_NEON_SNAPSHOT="${SKIP_NEON_SNAPSHOT:-0}"
 SKIP_HEALTHCHECK="${SKIP_HEALTHCHECK:-0}"
 SKIP_ROLLBACK="${SKIP_ROLLBACK:-0}"
+SKIP_CLOUDFLARED="${SKIP_CLOUDFLARED:-0}"
+REMOVE_ORPHANS="${REMOVE_ORPHANS:-0}"
 HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-120}"
+PREV_GIT_SHA="${PREV_GIT_SHA:-}"
+DEPLOY_REEXECED="${DEPLOY_REEXECED:-0}"
 
-log() {
-  printf '[%s] [deploy] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"
+USE_SUDO_DOCKER=0
+IMAGE_TAG="${IMAGE_TAG:-latest}"
+
+usage() {
+  cat <<'EOF'
+Usage: ./infra/deploy.sh [options]
+
+Options:
+  --env-file <path>      Path to production env file (default: <repo>/.env, fallback: <repo>/infra/.env.prod)
+  --compose-file <path>  Path to Docker Compose file (default: <repo>/infra/docker-compose.prod.yml)
+  --branch <name>        Git branch to deploy (default: main)
+  --skip-git-pull        Skip git fetch/checkout/pull
+  --skip-migrate         Skip pre-migration Neon snapshot and Alembic migrations
+  --skip-healthcheck     Skip post-deploy readiness checks
+  --skip-rollback        Disable automatic rollback on failed deploy
+  -h, --help             Show this help message
+EOF
 }
 
-fail() {
-  printf '[%s] [deploy] ERROR: %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*" >&2
-  exit 1
-}
-
-require_cmd() {
-  command -v "$1" >/dev/null 2>&1 || fail "Missing required command: $1"
-}
-
-read_env_value() {
-  local key="$1"
-  local line
-  line="$(grep -E "^[[:space:]]*${key}=" "${ENV_FILE}" | tail -n 1 || true)"
-  line="${line#*=}"
-  line="${line%\"}"
-  line="${line#\"}"
-  line="${line%\'}"
-  line="${line#\'}"
-  printf '%s' "${line}"
-}
-
-resolve_setting() {
-  local key="$1"
-  local default_val="${2:-}"
-  local val="${!key:-}"
-  if [[ -z "${val}" && -f "${ENV_FILE}" ]]; then
-    val="$(read_env_value "${key}")"
-  fi
-  if [[ -z "${val}" ]]; then
-    val="${default_val}"
-  fi
-  printf '%s' "${val}"
-}
-
-is_placeholder_value() {
-  local val="$1"
-  [[ -z "${val}" || "${val}" == *REPLACE_WITH_* || "${val}" == *dev-only* ]]
-}
-
-validate_env_file() {
-  [[ -f "${ENV_FILE}" ]] || fail "Env file not found: ${ENV_FILE}. Copy infra/.env.prod.example first."
-
-  local required_keys=("DATABASE_URL" "JWT_SECRET_KEY")
-  local key val
-  for key in "${required_keys[@]}"; do
-    val="$(read_env_value "${key}")"
-    if is_placeholder_value "${val}"; then
-      fail "Required production variable ${key} is unset or still using a placeholder in ${ENV_FILE}"
-    fi
+parse_args() {
+  while (( $# > 0 )); do
+    case "$1" in
+      --env-file)
+        [[ $# -ge 2 ]] || fail "--env-file requires a path argument"
+        ENV_FILE="$2"
+        shift 2
+        ;;
+      --env-file=*)
+        ENV_FILE="${1#*=}"
+        shift
+        ;;
+      --compose-file)
+        [[ $# -ge 2 ]] || fail "--compose-file requires a path argument"
+        COMPOSE_FILE="$2"
+        shift 2
+        ;;
+      --compose-file=*)
+        COMPOSE_FILE="${1#*=}"
+        shift
+        ;;
+      --branch)
+        [[ $# -ge 2 ]] || fail "--branch requires a branch name"
+        DEPLOY_BRANCH="$2"
+        shift 2
+        ;;
+      --branch=*)
+        DEPLOY_BRANCH="${1#*=}"
+        shift
+        ;;
+      --skip-git-pull)
+        SKIP_GIT_PULL=1
+        shift
+        ;;
+      --skip-migrate)
+        SKIP_MIGRATE=1
+        shift
+        ;;
+      --skip-healthcheck)
+        SKIP_HEALTHCHECK=1
+        shift
+        ;;
+      --skip-rollback)
+        SKIP_ROLLBACK=1
+        shift
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        fail "Unknown argument: $1 (use --help for usage)"
+        ;;
+    esac
   done
-
-  local pii_keys pii_single
-  pii_keys="$(read_env_value "PII_ENCRYPTION_KEYS")"
-  pii_single="$(read_env_value "PII_ENCRYPTION_KEY")"
-  if is_placeholder_value "${pii_keys}" && is_placeholder_value "${pii_single}"; then
-    fail "Either PII_ENCRYPTION_KEYS or PII_ENCRYPTION_KEY must be configured with a non-placeholder value in ${ENV_FILE}"
-  fi
-
-  local storage_provider
-  storage_provider="$(read_env_value "STORAGE_PROVIDER")"
-  if [[ -z "${storage_provider}" || "${storage_provider}" == "cos" ]]; then
-    for key in COS_BUCKET COS_SECRET_ID COS_SECRET_KEY; do
-      val="$(read_env_value "${key}")"
-      if [[ -z "${val}" || "${val}" == REPLACE_WITH_* ]]; then
-        fail "Required Tencent COS variable ${key} is unset or using a placeholder in ${ENV_FILE}"
-      fi
-    done
-  fi
 }
 
-detect_previous_image_tag() {
-  local tag=""
-  # Prefer persisted LAST_GOOD_TAG_FILE so a failed container left running under SKIP_ROLLBACK=1
-  # is never mistaken for a known-good rollback target.
-  if [[ -f "${LAST_GOOD_TAG_FILE}" ]]; then
-    tag="$(tr -d '[:space:]' < "${LAST_GOOD_TAG_FILE}")"
-  fi
-  if [[ -n "${tag}" ]]; then
-    printf '%s' "${tag}"
-    return 0
-  fi
-
-  local container_id health_status image_ref
-  container_id="$(docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" ps -q backend 2>/dev/null | head -n 1 || true)"
-  if [[ -n "${container_id}" ]]; then
-    health_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "${container_id}" 2>/dev/null || true)"
-    if [[ "${health_status}" != "unhealthy" ]]; then
-      image_ref="$(docker inspect --format '{{.Config.Image}}' "${container_id}" 2>/dev/null || true)"
-      if [[ "${image_ref}" == *:* ]]; then
-        tag="${image_ref##*:}"
-      fi
-    fi
-  fi
-  printf '%s' "${tag}"
-}
-
-create_neon_pre_migrate_snapshot() {
-  local deploy_sha="$1"
-
-  if [[ "${SKIP_NEON_SNAPSHOT}" == "1" ]]; then
-    log "SKIP_NEON_SNAPSHOT=1; skipping pre-migration Neon branch snapshot."
-    return 0
-  fi
-
-  local enabled
-  enabled="$(resolve_setting "NEON_SNAPSHOT_ENABLED" "1")"
-  if [[ "${enabled}" == "0" || "${enabled}" == "false" || "${enabled}" == "FALSE" ]]; then
-    log "NEON_SNAPSHOT_ENABLED=${enabled}; skipping pre-migration Neon branch snapshot."
-    return 0
-  fi
-
-  local api_key project_id parent_branch_id api_base
-  api_key="$(resolve_setting "NEON_API_KEY" "")"
-  project_id="$(resolve_setting "NEON_PROJECT_ID" "")"
-  parent_branch_id="$(resolve_setting "NEON_PARENT_BRANCH_ID" "")"
-  api_base="$(resolve_setting "NEON_API_BASE_URL" "https://console.neon.tech/api/v2")"
-
-  if is_placeholder_value "${api_key}" || is_placeholder_value "${project_id}"; then
-    log "Notice: NEON_API_KEY or NEON_PROJECT_ID not configured; skipping pre-migration Neon branch snapshot."
-    return 0
-  fi
-
-  local branch_name payload resp_file http_code
-  branch_name="pre-migrate-${deploy_sha}-$(date -u +'%Y%m%d%H%M%S')"
-  if [[ -n "${parent_branch_id}" ]]; then
-    payload="$(printf '{"branch":{"name":"%s","parent_id":"%s"},"endpoints":[]}' "${branch_name}" "${parent_branch_id}")"
-  else
-    payload="$(printf '{"branch":{"name":"%s"},"endpoints":[]}' "${branch_name}")"
-  fi
-
-  log "Creating pre-migration Neon backup branch '${branch_name}' in project '${project_id}'..."
-  resp_file="$(mktemp)"
-  http_code="$(
-    printf 'header = "Authorization: Bearer %s"\n' "${api_key}" | \
-      curl -sS -K - -o "${resp_file}" -w '%{http_code}' \
-        --max-time 20 \
-        -X POST "${api_base%/}/projects/${project_id}/branches" \
-        -H "Content-Type: application/json" \
-        -d "${payload}" || true
-  )"
-  http_code="${http_code:-000}"
-
-  if [[ "${http_code}" =~ ^2[0-9][0-9]$ ]]; then
-    log "Pre-migration Neon backup branch '${branch_name}' created successfully (HTTP ${http_code})."
-    rm -f "${resp_file}"
-    return 0
-  fi
-
-  rm -f "${resp_file}"
-  fail "Failed to create pre-migration Neon backup branch (HTTP ${http_code}). Set SKIP_NEON_SNAPSHOT=1 to bypass."
-}
-
-wait_http_ok() {
-  local name="$1"
-  local url="$2"
-  local deadline=$((SECONDS + HEALTH_TIMEOUT_SECONDS))
-
-  log "Waiting for ${name} (${url})..."
-  while (( SECONDS < deadline )); do
-    if curl -fsS --max-time 5 "${url}" >/dev/null 2>&1; then
-      log "${name} is healthy."
-      return 0
-    fi
-    sleep 2
-  done
-  return 1
-}
-
-print_diagnostics() {
-  local backend_port="$1"
-  log "Deployment readiness check failed; dumping /api/v1/ready response, container status, and recent logs..."
-  curl -sS --max-time 5 "http://127.0.0.1:${backend_port}/api/v1/ready" || true
-  printf '\n'
-  docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" ps || true
-  docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" logs --tail=60 backend worker frontend caddy || true
-}
-
-verify_deployment_ready() {
-  local backend_port="$1"
-  local frontend_port="$2"
-
-  if ! wait_http_ok \
-    "backend /api/v1/ready (Postgres + Redis + Storage + Worker + Queue)" \
-    "http://127.0.0.1:${backend_port}/api/v1/ready"; then
-    return 1
-  fi
-
-  if ! wait_http_ok "frontend /login" "http://127.0.0.1:${frontend_port}/login"; then
-    return 1
-  fi
-
-  return 0
-}
-
-rollback_to_previous_tag() {
-  local prev_tag="$1"
-  local failed_tag="$2"
-  local backend_port="$3"
-  local frontend_port="$4"
-
-  if [[ "${SKIP_ROLLBACK}" == "1" ]]; then
-    log "SKIP_ROLLBACK=1; skipping automatic rollback after failed deployment of ${failed_tag}."
-    return 1
-  fi
-
-  if [[ -z "${prev_tag}" || "${prev_tag}" == "${failed_tag}" ]]; then
-    log "No distinct previous image tag available for automatic rollback (previous='${prev_tag}', failed='${failed_tag}')."
-    return 1
-  fi
-
-  local img missing_imgs=()
-  for img in \
-    "cra-ssistant-backend:${prev_tag}" \
-    "cra-ssistant-worker:${prev_tag}" \
-    "cra-ssistant-frontend:${prev_tag}"; do
-    if ! docker image inspect "${img}" >/dev/null 2>&1; then
-      missing_imgs+=("${img}")
-    fi
-  done
-  if (( ${#missing_imgs[@]} > 0 )); then
-    log "Previous local images missing (${missing_imgs[*]}); cannot auto-rollback."
-    return 1
-  fi
-
-  log "Initiating automatic rollback from '${failed_tag}' to previous image tag '${prev_tag}'..."
-  if ! IMAGE_TAG="${prev_tag}" docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" \
-    up -d --no-build --remove-orphans backend worker frontend caddy; then
-    log "WARNING: docker compose up -d failed while rolling back to '${prev_tag}'."
-    return 1
-  fi
-
-  if verify_deployment_ready "${backend_port}" "${frontend_port}"; then
-    log "Rollback to '${prev_tag}' succeeded and passed /api/v1/ready. Note: DB migrations (if applied) were not auto-downgraded."
-    return 0
-  fi
-
-  log "WARNING: Rollback to '${prev_tag}' also failed readiness verification; manual intervention required."
-  return 1
+scripts_checksum() {
+  cksum "${SCRIPT_PATH}" "${LIB_PATH}" | awk '{print $1 ":" $2}' | tr '\n' ','
 }
 
 main() {
+  parse_args "$@"
   require_cmd docker
   require_cmd curl
-  docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 plugin is required"
 
+  COMPOSE_FILE="$(to_abs_path "${COMPOSE_FILE}")"
   cd "${APP_DIR}"
-  validate_env_file
 
-  local prev_sha="unknown"
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    prev_sha="$(git rev-parse --short HEAD)"
+  local prev_sha="${PREV_GIT_SHA:-unknown}"
+  if [[ "${prev_sha}" == "unknown" ]] && run_git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    prev_sha="$(run_git rev-parse --short HEAD)"
   fi
+
+  if [[ "${SKIP_GIT_PULL}" != "1" ]]; then
+    require_cmd git
+    local cksum_before="" cksum_after=""
+    cksum_before="$(scripts_checksum)"
+    log "Updating repository from origin/${DEPLOY_BRANCH} (previous HEAD: ${prev_sha})..."
+    run_git fetch --prune origin
+    run_git checkout "${DEPLOY_BRANCH}"
+    run_git pull --ff-only origin "${DEPLOY_BRANCH}"
+    cksum_after="$(scripts_checksum)"
+    if [[ "${DEPLOY_REEXECED}" != "1" && "${cksum_before}" != "${cksum_after}" ]]; then
+      log "Deploy scripts updated by git pull; re-executing updated script..."
+      exec env \
+        DEPLOY_REEXECED=1 \
+        SKIP_GIT_PULL=1 \
+        PREV_GIT_SHA="${prev_sha}" \
+        ENV_FILE="${ENV_FILE}" \
+        COMPOSE_FILE="${COMPOSE_FILE}" \
+        LAST_GOOD_TAG_FILE="${LAST_GOOD_TAG_FILE}" \
+        DEPLOY_BRANCH="${DEPLOY_BRANCH}" \
+        SKIP_MIGRATE="${SKIP_MIGRATE}" \
+        SKIP_NEON_SNAPSHOT="${SKIP_NEON_SNAPSHOT}" \
+        SKIP_HEALTHCHECK="${SKIP_HEALTHCHECK}" \
+        SKIP_ROLLBACK="${SKIP_ROLLBACK}" \
+        SKIP_CLOUDFLARED="${SKIP_CLOUDFLARED}" \
+        REMOVE_ORPHANS="${REMOVE_ORPHANS}" \
+        HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS}" \
+        bash "${SCRIPT_PATH}" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+    fi
+  else
+    log "SKIP_GIT_PULL=1; deploying current working tree (previous HEAD: ${prev_sha})."
+  fi
+
+  resolve_env_file
+  log "Using env file: ${ENV_FILE}"
+  log "Using compose file: ${COMPOSE_FILE}"
+  validate_env_file
+  detect_docker_access
+  run_docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 plugin is required"
 
   local prev_image_tag
   prev_image_tag="$(detect_previous_image_tag)"
@@ -297,70 +188,80 @@ main() {
     log "Detected previous deployed image tag: ${prev_image_tag}"
   fi
 
-  if [[ "${SKIP_GIT_PULL}" != "1" ]]; then
-    require_cmd git
-    log "Updating repository from origin/${DEPLOY_BRANCH} (previous HEAD: ${prev_sha})..."
-    git fetch --prune origin
-    git checkout "${DEPLOY_BRANCH}"
-    git pull --ff-only origin "${DEPLOY_BRANCH}"
-  else
-    log "SKIP_GIT_PULL=1; deploying current working tree (HEAD: ${prev_sha})."
-  fi
-
   local deploy_sha="latest"
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    deploy_sha="$(git rev-parse --short HEAD)"
+  if run_git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    deploy_sha="$(run_git rev-parse --short HEAD)"
   fi
-  export IMAGE_TAG="${deploy_sha}"
+  IMAGE_TAG="${deploy_sha}"
+  export IMAGE_TAG
   log "Deploying revision: ${IMAGE_TAG}"
 
-  local compose_cmd=(docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}")
-
-  log "Building production container images (backend, worker, frontend)..."
-  "${compose_cmd[@]}" build --pull backend worker frontend
+  log "Building production container images (api, worker, web)..."
+  run_compose build --pull api worker web
 
   log "Ensuring internal Redis service is running..."
-  "${compose_cmd[@]}" up -d redis
+  run_compose up -d redis
 
   if [[ "${SKIP_MIGRATE}" != "1" ]]; then
     create_neon_pre_migrate_snapshot "${deploy_sha}"
     log "Running Alembic database migrations against Neon Postgres..."
-    "${compose_cmd[@]}" run --rm --no-deps backend alembic upgrade head
+    run_compose run --rm --no-deps api alembic upgrade head
   else
     log "SKIP_MIGRATE=1; skipping pre-migration snapshot and Alembic migrations."
   fi
 
-  local backend_port frontend_port
+  local backend_port frontend_port http_bind_addr http_port nginx_host
   backend_port="$(read_env_value "BACKEND_LOCAL_PORT")"
   backend_port="${backend_port:-8000}"
   frontend_port="$(read_env_value "FRONTEND_LOCAL_PORT")"
   frontend_port="${frontend_port:-3000}"
+  http_bind_addr="$(read_env_value "HTTP_BIND_ADDR")"
+  http_port="$(read_env_value "HTTP_PORT")"
+  http_port="${http_port:-8080}"
+  if [[ -z "${http_bind_addr}" || "${http_bind_addr}" == "0.0.0.0" ]]; then
+    nginx_host="127.0.0.1"
+  else
+    nginx_host="${http_bind_addr}"
+  fi
 
-  log "Rolling update for backend, worker, frontend, and caddy..."
-  if ! "${compose_cmd[@]}" up -d --remove-orphans backend worker frontend caddy; then
+  local app_services=(api worker web nginx)
+  if [[ "${SKIP_CLOUDFLARED}" != "1" ]]; then
+    app_services+=(cloudflared)
+  fi
+
+  local up_flags=(-d)
+  if [[ "${REMOVE_ORPHANS}" == "1" ]]; then
+    up_flags+=(--remove-orphans)
+  fi
+
+  log "Rolling update for ${app_services[*]}..."
+  if ! run_compose up "${up_flags[@]}" "${app_services[@]}"; then
     log "ERROR: docker compose up -d failed for revision ${IMAGE_TAG}."
     print_diagnostics "${backend_port}"
-    rollback_to_previous_tag "${prev_image_tag}" "${IMAGE_TAG}" "${backend_port}" "${frontend_port}" || true
+    rollback_to_previous_tag "${prev_image_tag}" "${IMAGE_TAG}" "${backend_port}" "${frontend_port}" "${nginx_host}" "${http_port}" || true
     fail "Deployment of revision ${IMAGE_TAG} failed during container rollout"
   fi
 
+  # Reload Nginx to refresh upstream DNS resolution immediately after api/web recreation
+  run_compose exec -T nginx nginx -s reload >/dev/null 2>&1 || true
+
   if [[ "${SKIP_HEALTHCHECK}" != "1" ]]; then
-    if ! verify_deployment_ready "${backend_port}" "${frontend_port}"; then
+    if ! verify_deployment_ready "${backend_port}" "${frontend_port}" "${nginx_host}" "${http_port}"; then
       print_diagnostics "${backend_port}"
-      rollback_to_previous_tag "${prev_image_tag}" "${IMAGE_TAG}" "${backend_port}" "${frontend_port}" || true
+      rollback_to_previous_tag "${prev_image_tag}" "${IMAGE_TAG}" "${backend_port}" "${frontend_port}" "${nginx_host}" "${http_port}" || true
       fail "Deployment of revision ${IMAGE_TAG} failed /api/v1/ready acceptance check"
     fi
   else
     log "SKIP_HEALTHCHECK=1; skipping post-deploy readiness verification."
   fi
 
-  printf '%s\n' "${IMAGE_TAG}" > "${LAST_GOOD_TAG_FILE}"
+  write_last_good_tag "${IMAGE_TAG}"
 
   log "Verifying running containers..."
-  "${compose_cmd[@]}" ps
+  run_compose ps
 
   # Clean up old dangling images (older than 7 days) while keeping recent rollback layers
-  docker image prune -f --filter "until=168h" >/dev/null 2>&1 || true
+  run_docker image prune -f --filter "until=168h" >/dev/null 2>&1 || true
 
   log "Deployment of revision ${IMAGE_TAG} succeeded! (previous: ${prev_image_tag:-${prev_sha}})"
 }

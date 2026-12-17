@@ -166,5 +166,11 @@ jobs:
       - name: Validate production Docker Compose config
         run: docker compose -f infra/docker-compose.prod.yml config -q
 
-      - name: Validate deploy.sh syntax
-        run: bash -n infra/deploy.sh
+      - name: Validate Nginx reverse proxy config
+        run: |
+          docker run --rm \
+            -v "${PWD}/infra/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
+            nginx:1.27-alpine nginx -t
+
+      - name: Validate deploy scripts syntax
+        run: bash -n infra/deploy.sh infra/deploy-lib.sh
