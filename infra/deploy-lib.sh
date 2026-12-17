@@ -75,12 +75,25 @@ run_compose() {
 }
 
 run_git() {
-  if [[ -w "${APP_DIR}/.git" ]]; then
-    git "$@"
-  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-    sudo -n git "$@"
+  if [[ -d "${APP_DIR}/.git" && ! -w "${APP_DIR}/.git" ]] && command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    sudo -n git -c "safe.directory=${APP_DIR}" "$@"
   else
-    git "$@"
+    git -c "safe.directory=${APP_DIR}" "$@"
+  fi
+}
+
+safe_git_head_short() {
+  local default_val="${1-unknown}"
+  if ! command -v git >/dev/null 2>&1; then
+    printf '%s' "${default_val}"
+    return 0
+  fi
+  local sha=""
+  sha="$(run_git rev-parse --short --verify HEAD 2>/dev/null || true)"
+  if [[ -n "${sha}" ]]; then
+    printf '%s' "${sha}"
+  else
+    printf '%s' "${default_val}"
   fi
 }
 

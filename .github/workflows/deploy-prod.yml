@@ -92,7 +92,7 @@ jobs:
           fi
 
           TARGET_ENV_FILE="${INPUT_ENV_FILE:-${PROD_ENV_FILE:-}}"
-          DEPLOY_SHA="$(git rev-parse --short=7 HEAD)"
+          DEPLOY_SHA="$(git rev-parse --short=7 --verify HEAD 2>/dev/null || printf '%s' "${GITHUB_SHA:0:7}")"
           echo "Deploying checked-out revision ${DEPLOY_SHA} (ref: ${DEPLOY_BRANCH}) to ${APP_DIR}"
 
           KEY_PATH="${RUNNER_TEMP}/prod_deploy_key"
