@@ -10,7 +10,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.reports.schemas import ReportCriterionRow, ReportPayload
 
@@ -45,18 +45,34 @@ def _ensure_cjk_font() -> str:
     return _CJK_FONT_NAME
 
 
-def _impact_color(impact: str) -> str:
-    if impact in {"eligible_pass", "exclusion_cleared"}:
-        return "#166534"
-    if impact in {"excluded_fail", "ineligible_fail"}:
-        return "#991b1b"
-    if impact in {"uncertain", "insufficient"}:
-        return "#92400e"
-    return "#475569"
+def _verdict_markup(tone: str, label: str) -> str:
+    """Render color-coded verdict symbol + label using glyphs safe in CJK/Arial Unicode fonts."""
+    if tone == "pass":
+        return (
+            f"<font backColor='#16a34a' color='#ffffff'><b> ✓ </b></font> "
+            f"<font color='#166534'><b>{xml_escape(label)}</b></font>"
+        )
+    if tone == "fail":
+        return (
+            f"<font backColor='#dc2626' color='#ffffff'><b> ✗ </b></font> "
+            f"<font color='#991b1b'><b>{xml_escape(label)}</b></font>"
+        )
+    return (
+        f"<font backColor='#d97706' color='#ffffff'><b> ! </b></font> "
+        f"<font color='#92400e'><b>{xml_escape(label)}</b></font>"
+    )
+
+
+def _conclusion_palette(code: str) -> tuple[str, str, str]:
+    if code == "recommend_enroll":
+        return "#f0fdf4", "#86efac", "#166534"
+    if code == "not_recommend_enroll":
+        return "#fef2f2", "#fca5a5", "#991b1b"
+    return "#fffbeb", "#fcd34d", "#92400e"
 
 
 def _render_pdf_reportlab(report: ReportPayload) -> bytes:
-    """Zero-C-dependency CJK fallback PDF renderer (produces crisp A4 Chinese PDF on all OSes)."""
+    """Zero-C-dependency CJK fallback PDF renderer for 4-section 筛选期入选评估."""
     font_name = _ensure_cjk_font()
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -66,7 +82,7 @@ def _render_pdf_reportlab(report: ReportPayload) -> bytes:
         rightMargin=14 * mm,
         topMargin=14 * mm,
         bottomMargin=16 * mm,
-        title=f"入组审核评估报告 - {report.screening_id}",
+        title=f"{report.report_title} - {report.screening_id}",
     )
 
     styles = getSampleStyleSheet()
@@ -82,9 +98,9 @@ def _render_pdf_reportlab(report: ReportPayload) -> bytes:
         "TitleZh",
         parent=styles["Normal"],
         fontName=font_name,
-        fontSize=15,
+        fontSize=16,
         textColor=colors.HexColor("#0f172a"),
-        leading=20,
+        leading=21,
         spaceAfter=3,
     )
     s_sub = ParagraphStyle(
@@ -99,19 +115,20 @@ def _render_pdf_reportlab(report: ReportPayload) -> bytes:
         "H2Zh",
         parent=styles["Normal"],
         fontName=font_name,
-        fontSize=10.5,
+        fontSize=11,
         textColor=colors.HexColor("#1e3a8a"),
         leading=15,
         spaceBefore=10,
-        spaceAfter=4,
+        spaceAfter=5,
+        keepWithNext=True,
     )
-    s_cell = ParagraphStyle(
-        "CellZh",
+    s_body = ParagraphStyle(
+        "BodyZh",
         parent=styles["Normal"],
         fontName=font_name,
-        fontSize=8.2,
+        fontSize=8.6,
         textColor=colors.HexColor("#0f172a"),
-        leading=11.5,
+        leading=12.8,
         wordWrap="CJK",
     )
     s_small = ParagraphStyle(
@@ -125,11 +142,8 @@ def _render_pdf_reportlab(report: ReportPayload) -> bytes:
     )
 
     story: list[object] = [
-        Paragraph("CLINICAL TRIAL ENROLLMENT SCREENING REPORT", s_eyebrow),
-        Paragraph(
-            f"临床试验受试者入组审核评估报告 — {xml_escape(report.screening_id)}",
-            s_title,
-        ),
+        Paragraph("SCREENING PERIOD ELIGIBILITY ASSESSMENT", s_eyebrow),
+        Paragraph(f"{xml_escape(report.report_title)}", s_title),
         Paragraph(
             f"试验方案：{xml_escape(report.study_code)} · {xml_escape(report.study_name)} ｜ "
             f"研究中心：[{xml_escape(report.site_code)}] {xml_escape(report.site_name)}",
@@ -138,40 +152,28 @@ def _render_pdf_reportlab(report: ReportPayload) -> bytes:
         Spacer(1, 6),
     ]
 
-    overall_color = _impact_color(
-        "excluded_fail"
-        if report.overall_conclusion == "excluded_alert"
-        else "eligible_pass"
-        if report.overall_conclusion == "eligible_preliminary"
-        else "uncertain"
+    proto_ver = report.protocol_version or "—"
+    audit_date_str = (report.review_date or report.screening_date).isoformat()
+    conc_bg, conc_border, conc_color = _conclusion_palette(
+        report.final_conclusion.recommendation_code
     )
-    sid_text = f"{xml_escape(report.screening_id)}（{xml_escape(report.workflow_status_zh)}）"
-    demo_text = f"{xml_escape(report.derived_sex)} · {xml_escape(report.derived_age_label)}"
-    date_text = report.screening_date.isoformat()
-    run_text = f"Run v{report.run_number} · {xml_escape(report.criteria_version_label)}"
-    summary_data = [
+
+    meta_data = [
         [
-            Paragraph(f"<b>受试者筛选号</b><br/>{sid_text}", s_cell),
-            Paragraph(f"<b>人口学派生特征</b><br/>{demo_text}", s_cell),
-            Paragraph(f"<b>审核日期</b><br/>{date_text}", s_cell),
-            Paragraph(f"<b>审核轮次</b><br/>{run_text}", s_cell),
-        ],
-        [
+            Paragraph(f"<b>受试者筛选号</b><br/>{xml_escape(report.screening_id)}", s_body),
+            Paragraph(f"<b>方案版本号</b><br/>{xml_escape(proto_ver)}", s_body),
+            Paragraph(f"<b>审核状态</b><br/>{xml_escape(report.review_status_zh)}", s_body),
             Paragraph(
-                f"<b>综合初筛结论：</b><font color='{overall_color}'>"
-                f"{xml_escape(report.overall_conclusion_zh)}</font>",
-                s_cell,
+                f"<b>审核日期 / 轮次</b><br/>"
+                f"{xml_escape(audit_date_str)} · Run v{report.run_number}",
+                s_body,
             ),
-            "",
-            "",
-            "",
-        ],
+        ]
     ]
-    summary_tbl = Table(summary_data, colWidths=[45 * mm, 45 * mm, 46 * mm, 46 * mm])
-    summary_tbl.setStyle(
+    meta_tbl = Table(meta_data, colWidths=[45 * mm, 45 * mm, 42 * mm, 50 * mm])
+    meta_tbl.setStyle(
         TableStyle(
             [
-                ("SPAN", (0, 1), (3, 1)),
                 ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f8fafc")),
                 ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#cbd5e1")),
                 ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#e2e8f0")),
@@ -182,142 +184,141 @@ def _render_pdf_reportlab(report: ReportPayload) -> bytes:
             ]
         )
     )
-    story.append(summary_tbl)
+    story.append(meta_tbl)
 
-    if report.identity_discrepancies or report.queries:
-        alert_lines = [
-            f"· {xml_escape(str(d.get('message', '')))}" for d in report.identity_discrepancies
-        ] + [
-            f"· [{xml_escape(q.query_code)}] {xml_escape(q.text)}"
-            f"（{xml_escape(q.created_by_name)}）"
-            for q in report.queries
-        ]
-        story.append(Spacer(1, 6))
-        alert_tbl = Table(
+    # Section 1: 患者基本医学画像
+    story.append(Paragraph("一、患者基本医学画像", s_h2))
+    profile_tbl = Table(
+        [
             [
-                [
-                    Paragraph(
-                        "<b>源文档矛盾提示与未关闭质疑：</b><br/>" + "<br/>".join(alert_lines),
-                        s_cell,
-                    )
-                ]
-            ],
-            colWidths=[182 * mm],
-        )
-        alert_tbl.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fff7ed")),
-                    ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#fdba74")),
-                    ("TOPPADDING", (0, 0), (-1, -1), 5),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 7),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-                ]
-            )
-        )
-        story.append(alert_tbl)
-
-    def _add_criteria_table(heading: str, rows: list[ReportCriterionRow]) -> None:
-        story.append(Paragraph(heading, s_h2))
-        table_rows: list[list[object]] = [
-            [
-                Paragraph("<b>编号</b>", s_cell),
-                Paragraph("<b>标准条文与客观依据</b>", s_cell),
-                Paragraph("<b>证据页码</b>", s_cell),
-                Paragraph("<b>入组结论</b>", s_cell),
+                Paragraph(
+                    f"<b>● 人口学特征：</b>{xml_escape(report.patient_profile.demographics)}<br/>"
+                    f"<b>● 核心诊断及现状：</b>"
+                    f"{xml_escape(report.patient_profile.core_diagnosis_and_status)}",
+                    s_body,
+                )
             ]
-        ]
-        for r in rows:
-            ev_txt = (
-                "；".join(f"{e.file_name} P{e.page}" for e in r.evidences[:3])
-                if r.evidences
-                else "—"
-            )
-            detail = (
-                f"<b>{xml_escape(r.criterion_text)}</b><br/>"
-                f"<font color='#475569'>{xml_escape(r.reasoning)}</font>"
-            )
+        ],
+        colWidths=[182 * mm],
+    )
+    profile_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f8fafc")),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#e2e8f0")),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+    story.append(profile_tbl)
+
+    def _add_criteria_section(heading: str, prefix_zh: str, rows: list[ReportCriterionRow]) -> None:
+        story.append(Paragraph(heading, s_h2))
+        if not rows:
+            story.append(Paragraph("暂无配置条文。", s_body))
+            return
+        for idx, r in enumerate(rows, start=1):
+            ev_refs = "；".join(f"{e.file_name} P{e.page}" for e in r.evidences[:3])
+            lines = [
+                f"<font color='#1d4ed8'><b>[{prefix_zh} {idx}]</b></font>："
+                f"<b>{xml_escape(r.criterion_text)}</b>",
+                f"<b>判定结果：</b>{_verdict_markup(r.verdict_tone, r.verdict_label)}",
+                f"<b>医学证据与评分：</b>{xml_escape(r.reasoning or '暂无详细医学证据描述。')}",
+            ]
             if r.human_note:
                 reviewer = xml_escape(r.human_reviewer_name or "CRA")
-                detail += (
-                    f"<br/><font color='#1e40af'>人工复核（{reviewer}）："
+                lines.append(
+                    f"<font color='#1e40af'><b>人工复核（{reviewer}）：</b>"
                     f"{xml_escape(r.human_note)}</font>"
                 )
-            verdict_html = (
-                f"<font color='{_impact_color(r.effective_impact)}'><b>"
-                f"{xml_escape(r.effective_label_zh)}</b></font>"
-            )
-            table_rows.append(
-                [
-                    Paragraph(
-                        f"<font color='#1d4ed8'>{xml_escape(r.criterion_code)}</font>", s_cell
-                    ),
-                    Paragraph(detail, s_cell),
-                    Paragraph(xml_escape(ev_txt), s_small),
-                    Paragraph(verdict_html, s_cell),
-                ]
-            )
+            if ev_refs:
+                lines.append(f"<font color='#64748b'>溯源页码：{xml_escape(ev_refs)}</font>")
 
-        tbl = Table(table_rows, colWidths=[18 * mm, 102 * mm, 34 * mm, 28 * mm], repeatRows=1)
-        tbl.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
-                    ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.HexColor("#94a3b8")),
-                    ("LINEBELOW", (0, 1), (-1, -1), 0.35, colors.HexColor("#e2e8f0")),
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-                ]
+            card = Table([[Paragraph("<br/>".join(lines), s_body)]], colWidths=[182 * mm])
+            card.setStyle(
+                TableStyle(
+                    [
+                        ("BOX", (0, 0), (-1, -1), 0.45, colors.HexColor("#e2e8f0")),
+                        ("TOPPADDING", (0, 0), (-1, -1), 5),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                    ]
+                )
             )
-        )
-        story.append(tbl)
+            story.append(KeepTogether([card, Spacer(1, 4)]))
 
-    inc_heading = (
-        f"一、入选标准逐条核对（符合 {report.stats.inclusion_passed}/"
-        f"{report.stats.inclusion_total}）"
+    # Section 2 & 3
+    _add_criteria_section(
+        "二、纳入标准审核（Inclusion Criteria）", "纳入标准", report.inclusion_items
     )
-    exc_heading = (
-        f"二、排除标准逐条核对（未触发 {report.stats.exclusion_cleared} · "
-        f"触发 {report.stats.exclusion_triggered} · 待 PI {report.stats.pending_pi_count}）"
+    _add_criteria_section(
+        "三、排除标准审核（Exclusion Criteria）", "排除标准", report.exclusion_items
     )
-    _add_criteria_table(inc_heading, report.inclusion_items)
-    _add_criteria_table(exc_heading, report.exclusion_items)
 
-    if report.documents:
-        story.append(Paragraph(f"三、已摄取临床材料统计（共 {len(report.documents)} 份）", s_h2))
-        doc_rows: list[list[object]] = [
+    # Section 4: 综合医学分析与最终结论
+    story.append(Paragraph("四、综合医学分析与最终结论", s_h2))
+    risk_lines = [
+        f"{idx}. {xml_escape(item)}"
+        for idx, item in enumerate(report.key_risk_alerts or ["暂无显著异常风险提示。"], start=1)
+    ]
+    missing_lines = [
+        f"{idx}. {xml_escape(item)}"
+        for idx, item in enumerate(report.missing_materials or ["暂无明显缺失材料。"], start=1)
+    ]
+
+    analysis_tbl = Table(
+        [
+            [Paragraph("<b>● 关键异常风险提示：</b><br/>" + "<br/>".join(risk_lines), s_body)],
+            [Paragraph("<b>● 缺失材料清单：</b><br/>" + "<br/>".join(missing_lines), s_body)],
+        ],
+        colWidths=[182 * mm],
+    )
+    analysis_tbl.setStyle(
+        TableStyle(
             [
-                Paragraph("<b>文档名称</b>", s_cell),
-                Paragraph("<b>类别</b>", s_cell),
-                Paragraph("<b>有效/总页</b>", s_cell),
-                Paragraph("<b>解析通道</b>", s_cell),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#e2e8f0")),
+                ("LINEBELOW", (0, 0), (-1, 0), 0.4, colors.HexColor("#e2e8f0")),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
             ]
-        ]
-        for d in report.documents:
-            doc_rows.append(
-                [
-                    Paragraph(xml_escape(d.original_filename), s_small),
-                    Paragraph(xml_escape(d.document_category), s_small),
-                    Paragraph(f"{d.valid_page_count}/{d.page_count}", s_small),
-                    Paragraph(xml_escape(d.parse_provider), s_small),
-                ]
-            )
-        dtbl = Table(doc_rows, colWidths=[92 * mm, 30 * mm, 24 * mm, 36 * mm], repeatRows=1)
-        dtbl.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
-                    ("LINEBELOW", (0, 0), (-1, -1), 0.35, colors.HexColor("#e2e8f0")),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                ]
-            )
         )
-        story.append(dtbl)
+    )
+    story.append(analysis_tbl)
+    story.append(Spacer(1, 6))
+
+    conc_tbl = Table(
+        [
+            [
+                Paragraph(
+                    f"<b>● 最终入组结论：</b>"
+                    f"<font color='{conc_color}'><b>"
+                    f"{xml_escape(report.final_conclusion.recommendation_label)}</b></font><br/>"
+                    f"<b>理由：</b>{xml_escape(report.final_conclusion.reason)}",
+                    s_body,
+                )
+            ]
+        ],
+        colWidths=[182 * mm],
+    )
+    conc_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(conc_bg)),
+                ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor(conc_border)),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+    story.append(KeepTogether([conc_tbl]))
 
     gen_str = report.generated_at.strftime("%Y-%m-%d %H:%M UTC")
     story.append(Spacer(1, 10))

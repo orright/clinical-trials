@@ -26,6 +26,9 @@ export interface ApiReportCriterionRow {
   impact_label_zh: string;
   effective_impact: EligibilityImpact;
   effective_label_zh: string;
+  verdict_icon: string;
+  verdict_tone: "pass" | "fail" | "warn" | "muted";
+  verdict_label: string;
   reasoning: string;
   evidences: ApiReportEvidenceItem[];
   deterministic_check: Record<string, unknown> | null;
@@ -63,6 +66,7 @@ export interface ApiReportQueryItem {
 }
 
 export interface ApiReportPayload {
+  report_title: string;
   study_id: string;
   study_code: string;
   study_name: string;
@@ -73,15 +77,19 @@ export interface ApiReportPayload {
   screening_id: string;
   workflow_status: string;
   workflow_status_zh: string;
+  review_status: "pending" | "in_review" | "reviewed";
+  review_status_zh: string;
   derived_sex: string;
   derived_age_label: string;
   icf_date: string | null;
   icf_verified: boolean;
   screening_date: string;
+  review_date: string | null;
   planned_dosing_date: string | null;
   run_id: string;
   run_number: number;
   criteria_version_label: string;
+  protocol_version: string | null;
   llm_provider: string;
   llm_model: string;
   overall_conclusion: string;
@@ -98,6 +106,17 @@ export interface ApiReportPayload {
     uncertain_count: number;
     insufficient_count: number;
     human_overridden_count: number;
+  };
+  patient_profile: {
+    demographics: string;
+    core_diagnosis_and_status: string;
+  };
+  key_risk_alerts: string[];
+  missing_materials: string[];
+  final_conclusion: {
+    recommendation_code: string;
+    recommendation_label: string;
+    reason: string;
   };
   documents: ApiReportDocumentSummary[];
   identity_alert_level: string;
@@ -116,6 +135,10 @@ export interface ApiReportArchiveItem {
   site_name: string;
   workflow_status: string;
   workflow_status_zh: string;
+  review_status: "pending" | "in_review" | "reviewed";
+  review_status_zh: string;
+  review_date: string | null;
+  protocol_version: string | null;
   derived_sex: string;
   derived_age_label: string;
   document_count: number;

@@ -20,6 +20,7 @@ from app.cases.models import (
     DocumentParseStatus,
     ScreeningCase,
 )
+from app.cases.review_status import derive_review_date, derive_review_status
 from app.cases.schemas import (
     CaseCreateRequest,
     CaseDeleteRequest,
@@ -37,7 +38,7 @@ from app.ingestion.events import (
     sse_channel,
     sse_log_key,
 )
-from app.projects.models import Site, StudyRole
+from app.projects.models import CriteriaVersion, CriteriaVersionStatus, Site, StudyRole
 from app.workflow_engine.models import AssessmentRun, AssessmentRunStatus
 
 logger = logging.getLogger(__name__)
@@ -68,10 +69,30 @@ def _to_doc_out(doc: CaseDocument) -> DocumentOut:
     )
 
 
+async def _load_study_default_version(
+    db: AsyncSession,
+    study_id: uuid.UUID,
+) -> CriteriaVersion | None:
+    return (
+        await db.execute(
+            select(CriteriaVersion)
+            .where(
+                CriteriaVersion.study_id == study_id,
+                CriteriaVersion.status == CriteriaVersionStatus.PUBLISHED.value,
+            )
+            .order_by(CriteriaVersion.published_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
 async def _build_case_summary(
     db: AsyncSession,
     case: ScreeningCase,
     site_map: dict[uuid.UUID, Site],
+    *,
+    default_version: CriteriaVersion | None = None,
+    version_map: dict[uuid.UUID, CriteriaVersion] | None = None,
 ) -> tuple[CaseSummaryOut, list[CaseDocument]]:
     docs = list(
         (
@@ -84,6 +105,53 @@ async def _build_case_summary(
         .scalars()
         .all()
     )
+    runs = list(
+        (
+            await db.execute(
+                select(AssessmentRun)
+                .where(AssessmentRun.case_id == case.id)
+                .order_by(AssessmentRun.run_number.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    latest_run = runs[0] if runs else None
+    completed_run = next(
+        (r for r in runs if r.status == AssessmentRunStatus.COMPLETED.value),
+        None,
+    )
+    bound_run = completed_run or latest_run
+    protocol_version: str | None = None
+    criteria_version_label: str | None = None
+    if bound_run is not None:
+        criteria_version_label = bound_run.criteria_version_label or None
+        protocol_version = bound_run.protocol_version
+        if not protocol_version:
+            cv = (
+                version_map.get(bound_run.criteria_version_id)
+                if version_map is not None
+                else await db.get(CriteriaVersion, bound_run.criteria_version_id)
+            )
+            if cv is not None:
+                protocol_version = cv.protocol_version
+    else:
+        fallback_cv = (
+            default_version
+            if default_version is not None
+            else await _load_study_default_version(db, case.study_id)
+        )
+        if fallback_cv is not None:
+            criteria_version_label = fallback_cv.version_label
+            protocol_version = fallback_cv.protocol_version
+
+    review_status, review_status_zh = derive_review_status(
+        workflow_status=case.workflow_status,
+        latest_run_status=latest_run.status if latest_run else None,
+        has_completed_run=completed_run is not None,
+    )
+    review_date = derive_review_date(completed_run.completed_at if completed_run else None)
+
     site = site_map.get(case.site_id) or await db.get(Site, case.site_id)
     summary = CaseSummaryOut(
         id=case.id,
@@ -96,6 +164,11 @@ async def _build_case_summary(
         icf_date=case.icf_date,
         planned_dosing_date=case.planned_dosing_date,
         workflow_status=case.workflow_status,
+        review_status=review_status.value,
+        review_status_zh=review_status_zh,
+        review_date=review_date,
+        protocol_version=protocol_version,
+        criteria_version_label=criteria_version_label,
         version=case.version,
         derived_sex=case.derived_sex,
         derived_age_label=case.derived_age_label,
@@ -144,7 +217,25 @@ async def list_study_cases(
     cases = list((await db.execute(stmt.order_by(ScreeningCase.created_at.desc()))).scalars().all())
     sites = list((await db.execute(select(Site).where(Site.study_id == study.id))).scalars().all())
     site_map = {s.id: s for s in sites}
-    return [(await _build_case_summary(db, c, site_map))[0] for c in cases]
+    versions = list(
+        (await db.execute(select(CriteriaVersion).where(CriteriaVersion.study_id == study.id)))
+        .scalars()
+        .all()
+    )
+    version_map = {v.id: v for v in versions}
+    default_version = await _load_study_default_version(db, study.id)
+    return [
+        (
+            await _build_case_summary(
+                db,
+                c,
+                site_map,
+                default_version=default_version,
+                version_map=version_map,
+            )
+        )[0]
+        for c in cases
+    ]
 
 
 @router.post(

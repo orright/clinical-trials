@@ -77,10 +77,19 @@ class CriterionDefinition(BaseModel):
 class ImportedCriteriaBundle(BaseModel):
     inclusion_criteria: list[CriterionDefinition]
     exclusion_criteria: list[CriterionDefinition]
+    protocol_version: str | None = None
 
     @property
     def all_criteria(self) -> list[CriterionDefinition]:
         return [*self.inclusion_criteria, *self.exclusion_criteria]
+
+
+def _extract_optional_protocol_version(payload: dict[str, Any]) -> str | None:
+    for key in ("方案版本号", "protocol_version", "方案版本"):
+        raw = payload.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()[:64]
+    return None
 
 
 def parse_assessment_table_json(payload: dict[str, Any]) -> ImportedCriteriaBundle:
@@ -124,6 +133,7 @@ def parse_assessment_table_json(payload: dict[str, Any]) -> ImportedCriteriaBund
     return ImportedCriteriaBundle(
         inclusion_criteria=_build(raw_inclusions, CriterionType.INCLUSION, "INC"),
         exclusion_criteria=_build(raw_exclusions, CriterionType.EXCLUSION, "EXC"),
+        protocol_version=_extract_optional_protocol_version(payload),
     )
 
 

@@ -2,80 +2,106 @@
 
 import Link from "next/link";
 
-import { ImpactBadge } from "@/components/ui/status-badge";
 import type { ApiReportCriterionRow, ApiReportPayload } from "@/lib/api-reports";
 
-function conclusionTone(conclusion: string): string {
-  if (conclusion === "eligible_preliminary") {
-    return "bg-[var(--pass-bg)] text-[var(--pass-ink)]";
-  }
-  if (conclusion === "excluded_alert") {
-    return "bg-[var(--fail-bg)] text-[var(--fail-ink)]";
-  }
-  return "bg-[var(--warn-bg)] text-[var(--warn-ink)]";
+function verdictToneClass(tone: string): string {
+  if (tone === "pass") return "bg-[var(--pass-bg)] text-[var(--pass-ink)]";
+  if (tone === "fail") return "bg-[var(--fail-bg)] text-[var(--fail-ink)]";
+  if (tone === "warn") return "bg-[var(--warn-bg)] text-[var(--warn-ink)]";
+  return "bg-[var(--neutral-bg)] text-[var(--neutral-ink)]";
 }
 
-function CriteriaSectionTable({
-  title,
+function conclusionCardStyle(code: string): { box: string; title: string } {
+  if (code === "recommend_enroll") {
+    return {
+      box: "border-[var(--pass-ink)]/30 bg-[var(--pass-bg)]/65",
+      title: "text-[var(--pass-ink)]",
+    };
+  }
+  if (code === "not_recommend_enroll") {
+    return {
+      box: "border-[var(--fail-ink)]/35 bg-[var(--fail-bg)]/70",
+      title: "text-[var(--fail-ink)]",
+    };
+  }
+  return {
+    box: "border-[var(--warn-ink)]/35 bg-[var(--warn-bg)]/70",
+    title: "text-[var(--warn-ink)]",
+  };
+}
+
+function CriteriaReviewSection({
+  heading,
+  tagPrefix,
   rows,
 }: {
-  title: string;
+  heading: string;
+  tagPrefix: string;
   rows: ApiReportCriterionRow[];
 }) {
   return (
     <section className="mt-5">
-      <h3 className="text-[14px] font-bold text-[var(--ink-primary)]">{title}</h3>
-      <div className="mt-2 overflow-x-auto">
-        <table className="w-full min-w-[560px] border-collapse text-left text-[12px]">
-        <thead>
-          <tr className="border-b border-[var(--border)] bg-[var(--bg-toolbar)] text-[var(--ink-muted)]">
-            <th className="w-20 whitespace-nowrap px-2.5 py-2 font-semibold">编号</th>
-            <th className="px-2.5 py-2 font-semibold">标准与客观医学证据</th>
-            <th className="w-36 whitespace-nowrap px-2.5 py-2 font-semibold">页码索引</th>
-            <th className="w-32 whitespace-nowrap px-2.5 py-2 text-right font-semibold">
-              业务入组结论
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-[var(--border-subtle)]">
-          {rows.map((row) => (
-            <tr key={row.criterion_code}>
-              <td className="font-mono-num whitespace-nowrap px-2.5 py-2 font-bold text-[var(--brand)]">
-                {row.criterion_code}
-              </td>
-              <td className="px-2.5 py-2">
-                <div className="font-medium text-[var(--ink-primary)]">{row.criterion_text}</div>
-                <div className="mt-0.5 text-[var(--ink-secondary)]">{row.reasoning}</div>
-                {row.human_note && (
-                  <div className="mt-1 rounded bg-[var(--brand-soft)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--brand)]">
-                    人工复核（{row.human_reviewer_name || "CRA"}）：{row.human_note}
-                  </div>
-                )}
-              </td>
-              <td className="px-2.5 py-2 text-[11.5px] text-[var(--ink-secondary)]">
-                {row.evidences.length > 0
-                  ? row.evidences.slice(0, 3).map((ev, i) => (
-                      <div key={i} className="font-mono-num">
-                        {ev.file_name.slice(0, 14)} · P{ev.page}
-                      </div>
-                    ))
-                  : "—"}
-              </td>
-              <td className="whitespace-nowrap px-2.5 py-2 text-right">
-                <ImpactBadge impact={row.effective_impact} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-        </table>
+      <h3 className="border-l-[3px] border-[var(--brand)] pl-2.5 text-[14.5px] font-bold text-[var(--ink-primary)]">
+        {heading}
+      </h3>
+      <div className="mt-2.5 space-y-2.5">
+        {rows.length === 0 ? (
+          <div className="rounded-[var(--radius-md)] border border-[var(--border)] p-3 text-[12.5px] text-[var(--ink-muted)]">
+            暂无配置条文
+          </div>
+        ) : (
+          rows.map((row, idx) => (
+            <div
+              key={row.criterion_code}
+              className="rounded-[var(--radius-md)] border border-[var(--border)] p-3 text-[12.5px]"
+            >
+              <div className="font-semibold text-[var(--ink-primary)]">
+                <span className="font-mono-num text-[var(--brand)]">
+                  [{tagPrefix} {idx + 1}]
+                </span>
+                ：{row.criterion_text}
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-[var(--ink-secondary)]">判定结果：</span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-2 py-0.5 text-[12px] font-semibold ${verdictToneClass(row.verdict_tone)}`}
+                >
+                  <span>{row.verdict_icon}</span>
+                  <span>{row.verdict_label}</span>
+                </span>
+              </div>
+              <div className="mt-1.5 text-[var(--ink-secondary)]">
+                <span className="font-semibold text-[var(--ink-primary)]">医学证据与评分：</span>
+                <span>{row.reasoning || "暂无详细医学证据描述。"}</span>
+              </div>
+              {row.human_note && (
+                <div className="mt-1.5 rounded bg-[var(--brand-soft)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--brand)]">
+                  人工复核（{row.human_reviewer_name || "CRA"}）：{row.human_note}
+                </div>
+              )}
+              {row.evidences.length > 0 && (
+                <div className="font-mono-num mt-1 text-[11px] text-[var(--ink-muted)]">
+                  溯源页码：
+                  {row.evidences
+                    .slice(0, 3)
+                    .map((ev) => `${ev.file_name} P${ev.page}`)
+                    .join("；")}
+                </div>
+              )}
+            </div>
+          ))
+        )}
       </div>
     </section>
   );
 }
 
 export function ReportA4Preview({ report }: { report: ApiReportPayload }) {
-  const totalPages = report.documents.reduce((s, d) => s + d.page_count, 0);
-  const validPages = report.documents.reduce((s, d) => s + d.valid_page_count, 0);
+  const concStyle = conclusionCardStyle(report.final_conclusion.recommendation_code);
+  const riskList =
+    report.key_risk_alerts.length > 0 ? report.key_risk_alerts : ["暂无显著异常风险提示。"];
+  const missingList =
+    report.missing_materials.length > 0 ? report.missing_materials : ["暂无明显缺失材料。"];
 
   return (
     <article className="mx-auto max-w-[840px] rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-sheet)] sm:p-7">
@@ -83,10 +109,10 @@ export function ReportA4Preview({ report }: { report: ApiReportPayload }) {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="text-[11.5px] font-semibold tracking-wide text-[var(--brand)]">
-              CLINICAL TRIAL ENROLLMENT SCREENING REPORT
+              SCREENING PERIOD ELIGIBILITY ASSESSMENT
             </div>
             <h2 className="mt-1 text-[20px] font-bold text-[var(--ink-primary)]">
-              临床试验受试者入组审核评估报告
+              {report.report_title || "筛选期入选评估"}
             </h2>
             <p className="mt-1 text-[12px] text-[var(--ink-secondary)]">
               试验方案：{report.study_code} · {report.study_name} ｜ [{report.site_code}]{" "}
@@ -98,9 +124,15 @@ export function ReportA4Preview({ report }: { report: ApiReportPayload }) {
               {report.screening_id}
             </div>
             <div
-              className={`mt-1 inline-flex rounded-[var(--radius-sm)] px-2.5 py-0.5 text-[12px] font-semibold ${conclusionTone(report.overall_conclusion)}`}
+              className={`mt-1 inline-flex rounded-[var(--radius-sm)] px-2.5 py-0.5 text-[12px] font-semibold ${verdictToneClass(
+                report.final_conclusion.recommendation_code === "recommend_enroll"
+                  ? "pass"
+                  : report.final_conclusion.recommendation_code === "not_recommend_enroll"
+                    ? "fail"
+                    : "warn",
+              )}`}
             >
-              {report.overall_conclusion_zh}
+              {report.final_conclusion.recommendation_label}
             </div>
           </div>
         </div>
@@ -109,124 +141,98 @@ export function ReportA4Preview({ report }: { report: ApiReportPayload }) {
       <section className="mt-4 grid grid-cols-2 gap-3 rounded-[var(--radius-md)] bg-[var(--bg-toolbar)] p-3.5 text-[12px] sm:grid-cols-4">
         <div>
           <div className="text-[var(--ink-muted)]">受试者筛选号</div>
-          <div className="font-mono-num mt-0.5 font-bold">
-            {report.screening_id}（{report.workflow_status_zh}）
-          </div>
+          <div className="font-mono-num mt-0.5 font-bold">{report.screening_id}</div>
         </div>
         <div>
-          <div className="text-[var(--ink-muted)]">人口学派生特征</div>
-          <div className="mt-0.5 font-semibold">
-            {report.derived_sex} · {report.derived_age_label}
-          </div>
-        </div>
-        <div>
-          <div className="text-[var(--ink-muted)]">审核日期</div>
-          <div className="font-mono-num mt-0.5 font-semibold text-[var(--pass-ink)]">
-            {report.screening_date}
-          </div>
-        </div>
-        <div>
-          <div className="text-[var(--ink-muted)]">审核轮次快照</div>
+          <div className="text-[var(--ink-muted)]">方案版本号</div>
           <div className="font-mono-num mt-0.5 font-semibold">
-            Run v{report.run_number} ({report.criteria_version_label}) · {validPages}/{totalPages}p
+            {report.protocol_version || "—"}
+          </div>
+        </div>
+        <div>
+          <div className="text-[var(--ink-muted)]">审核状态</div>
+          <div className="mt-0.5 font-semibold">{report.review_status_zh}</div>
+        </div>
+        <div>
+          <div className="text-[var(--ink-muted)]">审核日期 / 轮次</div>
+          <div className="font-mono-num mt-0.5 font-semibold">
+            {report.review_date || report.screening_date} · Run v{report.run_number}
           </div>
         </div>
       </section>
 
-      <section className="mt-3 flex flex-wrap gap-3 text-[12px] text-[var(--ink-secondary)]">
-        <span>
-          入选符合：
-          <strong className="font-mono-num text-[var(--pass-ink)]">
-            {report.stats.inclusion_passed}/{report.stats.inclusion_total}
-          </strong>
-        </span>
-        <span>
-          未触发排除：
-          <strong className="font-mono-num text-[var(--ink-primary)]">
-            {report.stats.exclusion_cleared}
-          </strong>
-        </span>
-        <span>
-          触发排除：
-          <strong className="font-mono-num text-[var(--fail-ink)]">
-            {report.stats.exclusion_triggered}
-          </strong>
-        </span>
-        <span>
-          待 PI 问诊：
-          <strong className="font-mono-num text-[var(--ink-primary)]">
-            {report.stats.pending_pi_count}
-          </strong>
-        </span>
-        <span>
-          信息不足/待确认：
-          <strong className="font-mono-num text-[var(--warn-ink)]">
-            {report.stats.insufficient_count + report.stats.uncertain_count}
-          </strong>
-        </span>
-        <span>
-          人工改判：
-          <strong className="font-mono-num text-[var(--brand)]">
-            {report.stats.human_overridden_count}
-          </strong>
-        </span>
+      {/* Section 1 */}
+      <section className="mt-5">
+        <h3 className="border-l-[3px] border-[var(--brand)] pl-2.5 text-[14.5px] font-bold text-[var(--ink-primary)]">
+          一、患者基本医学画像
+        </h3>
+        <div className="mt-2.5 space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-toolbar)]/50 p-3.5 text-[12.5px]">
+          <div>
+            <strong className="text-[var(--ink-primary)]">● 人口学特征：</strong>
+            <span className="text-[var(--ink-secondary)]">
+              {report.patient_profile.demographics}
+            </span>
+          </div>
+          <div>
+            <strong className="text-[var(--ink-primary)]">● 核心诊断及现状：</strong>
+            <span className="text-[var(--ink-secondary)]">
+              {report.patient_profile.core_diagnosis_and_status}
+            </span>
+          </div>
+        </div>
       </section>
 
-      {report.missing_items.length > 0 && (
-        <section className="mt-3 rounded-[var(--radius-md)] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-4 py-2.5 text-[12px] text-[var(--warn-ink)]">
-          <div className="font-bold">缺项与待复核行动清单（{report.missing_items.length} 项）</div>
-          {report.missing_items.map((m, idx) => (
-            <div key={`${m.code}-${idx}`} className="mt-1">
-              · [{m.source} · {m.code}] {m.title} — {m.reason}
-            </div>
-          ))}
-        </section>
-      )}
-
-      <CriteriaSectionTable
-        title={`一、入选标准逐条核对（符合 ${report.stats.inclusion_passed}/${report.stats.inclusion_total}）`}
+      {/* Section 2 */}
+      <CriteriaReviewSection
+        heading="二、纳入标准审核（Inclusion Criteria）"
+        tagPrefix="纳入标准"
         rows={report.inclusion_items}
       />
-      <CriteriaSectionTable
-        title={`二、排除标准逐条核对（共 ${report.exclusion_items.length} 项）`}
+
+      {/* Section 3 */}
+      <CriteriaReviewSection
+        heading="三、排除标准审核（Exclusion Criteria）"
+        tagPrefix="排除标准"
         rows={report.exclusion_items}
       />
 
-      {report.documents.length > 0 && (
-        <section className="mt-5">
-          <h3 className="text-[14px] font-bold text-[var(--ink-primary)]">
-            三、已摄取临床材料与脱敏质检统计（{report.documents.length} 份）
-          </h3>
-          <table className="mt-2 w-full border-collapse text-left text-[12px]">
-            <thead>
-              <tr className="border-b border-[var(--border)] bg-[var(--bg-toolbar)] text-[var(--ink-muted)]">
-                <th className="px-2.5 py-2 font-semibold">文档名称</th>
-                <th className="px-2.5 py-2 font-semibold">类别</th>
-                <th className="px-2.5 py-2 font-semibold">有效/总页</th>
-                <th className="px-2.5 py-2 font-semibold">解析通道</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {report.documents.map((d) => (
-                <tr key={d.document_id}>
-                  <td className="px-2.5 py-1.5 font-medium">{d.original_filename}</td>
-                  <td className="px-2.5 py-1.5 text-[var(--ink-secondary)]">
-                    {d.document_category}
-                  </td>
-                  <td className="font-mono-num px-2.5 py-1.5">
-                    {d.valid_page_count}/{d.page_count}（滤除 {d.filtered_page_count}）
-                  </td>
-                  <td className="font-mono-num px-2.5 py-1.5 text-[var(--ink-secondary)]">
-                    {d.parse_provider}
-                  </td>
-                </tr>
+      {/* Section 4 */}
+      <section className="mt-5">
+        <h3 className="border-l-[3px] border-[var(--brand)] pl-2.5 text-[14.5px] font-bold text-[var(--ink-primary)]">
+          四、综合医学分析与最终结论
+        </h3>
+        <div className="mt-2.5 space-y-3 text-[12.5px]">
+          <div className="rounded-[var(--radius-md)] border border-[var(--border)] p-3.5">
+            <div className="font-bold text-[var(--ink-primary)]">● 关键异常风险提示</div>
+            <ol className="mt-1.5 list-decimal space-y-1 pl-5 text-[var(--ink-secondary)]">
+              {riskList.map((item, idx) => (
+                <li key={idx}>{item}</li>
               ))}
-            </tbody>
-          </table>
-        </section>
-      )}
+            </ol>
+          </div>
 
-      <footer className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3.5 text-[11.5px] text-[var(--ink-muted)]">
+          <div className="rounded-[var(--radius-md)] border border-[var(--border)] p-3.5">
+            <div className="font-bold text-[var(--ink-primary)]">● 缺失材料清单</div>
+            <ol className="mt-1.5 list-decimal space-y-1 pl-5 text-[var(--ink-secondary)]">
+              {missingList.map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
+            </ol>
+          </div>
+
+          <div className={`rounded-[var(--radius-md)] border p-3.5 ${concStyle.box}`}>
+            <div className={`text-[13.5px] font-bold ${concStyle.title}`}>
+              ● 最终入组结论：{report.final_conclusion.recommendation_label}
+            </div>
+            <div className="mt-1 text-[var(--ink-primary)]">
+              <strong>理由：</strong>
+              {report.final_conclusion.reason}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3.5 text-[11.5px] text-[var(--ink-muted)]">
         <span>{report.gcp_disclaimer}</span>
         <Link
           href={`/cases/${encodeURIComponent(report.screening_id)}`}

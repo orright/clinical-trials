@@ -35,6 +35,7 @@ from app.workflow_engine.schemas import (
     CriterionAssessmentOut,
     HumanOverrideRequest,
 )
+from app.workflow_engine.stage3_synthesizer import enforce_final_conclusion_consistency
 
 router = APIRouter(prefix="/cases/{case_id}", tags=["workflow-engine"])
 
@@ -81,6 +82,7 @@ def _to_run_summary(run: AssessmentRun) -> AssessmentRunSummaryOut:
         run_number=run.run_number,
         criteria_version_id=run.criteria_version_id,
         criteria_version_label=run.criteria_version_label,
+        protocol_version=run.protocol_version,
         frozen_document_ids=list(run.frozen_document_ids_jsonb or []),
         status=run.status,
         llm_provider=run.llm_provider,
@@ -241,6 +243,7 @@ async def start_assessment_run(
         run_number=next_num,
         criteria_version_id=version.id,
         criteria_version_label=version.version_label,
+        protocol_version=version.protocol_version,
         frozen_document_ids_jsonb=[str(d) for d in parsed_docs],
         status=AssessmentRunStatus.QUEUED.value,
         created_by=auth.user.id,
@@ -342,6 +345,7 @@ async def get_assessment_run_detail(
     return AssessmentRunDetailOut(
         **_to_run_summary(run).model_dump(),
         clinical_facts=dict(run.clinical_facts_jsonb or {}),
+        report_synthesis=dict(run.report_synthesis_jsonb or {}),
         criteria_assessments=[_to_criterion_out(r) for r in rows],
     )
 
@@ -398,6 +402,28 @@ async def override_criterion_assessment(
         .all()
     )
     run.overall_conclusion = _compute_overall_conclusion(all_rows)
+    if isinstance(run.report_synthesis_jsonb, dict) and run.report_synthesis_jsonb:
+        updated_synthesis = dict(run.report_synthesis_jsonb)
+        raw_conc = updated_synthesis.get("final_conclusion", {})
+        criteria_dicts = [
+            {
+                "criterion_code": r.criterion_code,
+                "criterion_type": r.criterion_type,
+                "criterion_text": r.criterion_text,
+                "eligibility_impact": r.eligibility_impact,
+                "human_verdict": r.human_verdict,
+                "human_note": r.human_note,
+                "reasoning": r.reasoning,
+                "needs_re_review": r.needs_re_review,
+            }
+            for r in all_rows
+        ]
+        updated_synthesis["final_conclusion"] = enforce_final_conclusion_consistency(
+            criteria_dicts,
+            raw_conc.get("recommendation_code") if isinstance(raw_conc, dict) else None,
+            str(raw_conc.get("reason") or "") if isinstance(raw_conc, dict) else "",
+        )
+        run.report_synthesis_jsonb = updated_synthesis
 
     label_zh = IMPACT_LABELS_ZH[payload.human_verdict]
     await record_audit_event(

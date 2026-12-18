@@ -203,6 +203,7 @@ async def _ensure_criteria_version(
     protocol_json: dict[str, object],
     status: str,
     admin_user: User,
+    protocol_version: str | None = None,
 ) -> CriteriaVersion:
     version = (
         await db.execute(
@@ -213,6 +214,8 @@ async def _ensure_criteria_version(
         )
     ).scalar_one_or_none()
     if version is not None:
+        if not version.protocol_version and protocol_version:
+            version.protocol_version = protocol_version
         return version
 
     bundle = parse_assessment_table_json(protocol_json)
@@ -220,6 +223,7 @@ async def _ensure_criteria_version(
         tenant_id=tenant_id,
         study_id=study.id,
         version_label=version_label,
+        protocol_version=protocol_version,
         status=status,
         created_by=admin_user.id,
         published_at=datetime.now(UTC) if status == CriteriaVersionStatus.PUBLISHED.value else None,
@@ -323,6 +327,7 @@ async def _ensure_synthetic_case(
                 run_number=1,
                 criteria_version_id=criteria_version.id,
                 criteria_version_label=criteria_version.version_label,
+                protocol_version=criteria_version.protocol_version,
                 status=AssessmentRunStatus.COMPLETED.value,
                 llm_provider="mock",
                 llm_model="synthetic-seed",
@@ -426,6 +431,7 @@ async def seed_dev_data() -> None:
             tenant_id=tenant.id,
             study=study1,
             version_label="V2.1",
+            protocol_version="V2.1",
             protocol_json=DEFAULT_PROTOCOL_JSON,
             status=CriteriaVersionStatus.PUBLISHED.value,
             admin_user=admin_user,

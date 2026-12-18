@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   CRITERIA_POLICY_LABELS,
@@ -13,6 +13,7 @@ import {
   createCriteriaDraftApi,
   deleteCriteriaVersionApi,
   publishCriteriaVersionApi,
+  updateCriteriaVersionProtocolApi,
   type ApiCriteriaVersion,
   type ApiStudy,
 } from "@/lib/api-client";
@@ -39,9 +40,14 @@ export function StudyCriteriaPanel({
   const [filter, setFilter] = useState<"all" | "inclusion" | "exclusion">("all");
   const [importOpen, setImportOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [editingProtocolVersion, setEditingProtocolVersion] = useState("");
   const [busy, setBusy] = useState(false);
 
   const activeVersion = versions.find((v) => v.id === selectedVersionId) ?? versions[0] ?? null;
+
+  useEffect(() => {
+    setEditingProtocolVersion(activeVersion?.protocol_version ?? "");
+  }, [activeVersion?.id, activeVersion?.protocol_version]);
   const rows = activeVersion?.criteria ?? [];
   const visible = filter === "all" ? rows : rows.filter((c) => c.criterion_type === filter);
   const incCount = rows.filter((c) => c.criterion_type === "inclusion").length;
@@ -76,6 +82,25 @@ export function StudyCriteriaPanel({
     }
   };
 
+  const handleSaveProtocolVersion = async () => {
+    if (!activeVersion) return;
+    setBusy(true);
+    try {
+      const updated = await updateCriteriaVersionProtocolApi(
+        study.id,
+        activeVersion.id,
+        editingProtocolVersion.trim() || null,
+      );
+      await onReload();
+      onNotice(
+        `已保存 ${updated.version_label} 对应的方案版本号：${updated.protocol_version || "—"}`,
+      );
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : "保存方案版本号失败");
+    } finally {
+      setBusy(false);
+    }
+  };
   const handleDeleteVersion = async () => {
     if (!activeVersion) return;
     setBusy(true);
@@ -179,6 +204,44 @@ export function StudyCriteriaPanel({
           )}
         </div>
       </div>
+
+      {activeVersion && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg-toolbar)]/60 px-3.5 py-2.5 text-[12px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-[var(--ink-secondary)]">方案版本号：</span>
+            {canManage ? (
+              <>
+                <input
+                  type="text"
+                  value={editingProtocolVersion}
+                  onChange={(e) => setEditingProtocolVersion(e.target.value)}
+                  placeholder="可选，如 Protocol v2.1（缺失时界面显示 —）"
+                  className="font-mono-num h-7 w-64 rounded border border-[var(--border-strong)] bg-white px-2 text-[12px] text-[var(--ink-primary)]"
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={
+                    busy ||
+                    (editingProtocolVersion.trim() || "") ===
+                      (activeVersion.protocol_version ?? "")
+                  }
+                  onClick={() => void handleSaveProtocolVersion()}
+                >
+                  保存方案版本号
+                </Button>
+              </>
+            ) : (
+              <span className="font-mono-num font-semibold text-[var(--ink-primary)]">
+                {activeVersion.protocol_version || "—"}
+              </span>
+            )}
+          </div>
+          <span className="text-[11.5px] text-[var(--ink-muted)]">
+            展示于受试者队列与复核工作台「方案版本号」字段
+          </span>
+        </div>
+      )}
 
       {confirmDeleteOpen && activeVersion && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--fail-border)] bg-[var(--fail-bg)] px-4 py-3 text-[12.5px]">

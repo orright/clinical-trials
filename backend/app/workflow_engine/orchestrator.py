@@ -24,6 +24,10 @@ from app.workflow_engine.models import (
 )
 from app.workflow_engine.stage1_extractor import RedactedDocInput, extract_clinical_facts
 from app.workflow_engine.stage2_evaluator import evaluate_criteria_batches
+from app.workflow_engine.stage3_synthesizer import (
+    enforce_final_conclusion_consistency,
+    synthesize_report_narrative,
+)
 
 
 def _compute_overall_conclusion(rows: list[CriterionAssessment]) -> str:
@@ -93,6 +97,8 @@ async def execute_assessment_run(run_id: uuid.UUID) -> str:
         screening_id = case.screening_id
         screening_date = case.screening_date
         icf_date = case.icf_date
+        derived_sex = case.derived_sex
+        derived_age_label = case.derived_age_label
         criteria_version_id = run.criteria_version_id
         frozen_doc_ids = [uuid.UUID(d) for d in run.frozen_document_ids_jsonb]
 
@@ -189,6 +195,25 @@ async def execute_assessment_run(run_id: uuid.UUID) -> str:
 
         evaluated = await evaluate_criteria_batches(
             criteria, facts, doc_inputs, on_batch_done=_emit_batch_progress
+        )
+
+        # Stage 3: Structured report synthesis (profile, risks, missing items, final conclusion)
+        stage3_criteria = [
+            {
+                "criterion_code": it.criterion_code,
+                "criterion_type": it.criterion_type,
+                "criterion_text": it.criterion_text,
+                "eligibility_impact": it.eligibility_impact,
+                "reasoning": it.reasoning,
+            }
+            for it in evaluated
+        ]
+        report_synthesis = await synthesize_report_narrative(
+            docs=doc_inputs,
+            clinical_facts=facts,
+            criteria_items=stage3_criteria,
+            derived_sex=derived_sex,
+            derived_age_label=derived_age_label,
         )
 
         # Persist results + Run v2 smart human-override inheritance
@@ -297,9 +322,30 @@ async def execute_assessment_run(run_id: uuid.UUID) -> str:
                 db.add(row)
                 new_rows.append(row)
 
+            final_criteria_dicts = [
+                {
+                    "criterion_code": r.criterion_code,
+                    "criterion_type": r.criterion_type,
+                    "criterion_text": r.criterion_text,
+                    "eligibility_impact": r.eligibility_impact,
+                    "human_verdict": r.human_verdict,
+                    "human_note": r.human_note,
+                    "reasoning": r.reasoning,
+                    "needs_re_review": r.needs_re_review,
+                }
+                for r in new_rows
+            ]
+            raw_conc = report_synthesis.get("final_conclusion", {})
+            report_synthesis["final_conclusion"] = enforce_final_conclusion_consistency(
+                final_criteria_dicts,
+                raw_conc.get("recommendation_code") if isinstance(raw_conc, dict) else None,
+                str(raw_conc.get("reason") or "") if isinstance(raw_conc, dict) else "",
+            )
+
             run.llm_provider = provider
             run.llm_model = model_name
             run.clinical_facts_jsonb = facts
+            run.report_synthesis_jsonb = report_synthesis
             run.overall_conclusion = _compute_overall_conclusion(new_rows)
             run.status = AssessmentRunStatus.COMPLETED.value
             run.completed_at = datetime.now(UTC)

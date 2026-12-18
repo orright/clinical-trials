@@ -54,6 +54,7 @@ export interface ApiAssessmentRunSummary {
   run_number: number;
   criteria_version_id: string;
   criteria_version_label: string;
+  protocol_version?: string | null;
   frozen_document_ids: string[];
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
   llm_provider: string;
@@ -67,6 +68,7 @@ export interface ApiAssessmentRunSummary {
 
 export interface ApiAssessmentRunDetail extends ApiAssessmentRunSummary {
   clinical_facts: Record<string, unknown>;
+  report_synthesis?: Record<string, unknown>;
   criteria_assessments: ApiCriterionAssessment[];
 }
 

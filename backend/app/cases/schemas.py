@@ -52,6 +52,11 @@ class CaseSummaryOut(BaseModel):
     icf_date: date | None
     planned_dosing_date: date | None
     workflow_status: str
+    review_status: str
+    review_status_zh: str
+    review_date: date | None = None
+    protocol_version: str | None = None
+    criteria_version_label: str | None = None
     version: int
     derived_sex: str
     derived_age_label: str

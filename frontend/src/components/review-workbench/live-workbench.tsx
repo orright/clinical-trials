@@ -12,6 +12,7 @@ import {
   SubjectInfoPanel,
 } from "@/components/review-workbench/criteria-and-queries";
 import { LiveDocumentPane } from "@/components/review-workbench/live-document-pane";
+import { ReportDownloadMenu } from "@/components/review-workbench/report-download-menu";
 import {
   RunProgressBanner,
   type LiveRunProgress,
@@ -20,7 +21,7 @@ import { useCaseLiveSync } from "@/components/review-workbench/use-case-live-syn
 import { AppShell } from "@/components/shell/app-shell";
 import { Button } from "@/components/ui/button";
 import { ArrowLeftIcon } from "@/components/ui/icons";
-import type { EligibilityImpact } from "@/components/ui/status-badge";
+import { ReviewStatusBadge, type EligibilityImpact } from "@/components/ui/status-badge";
 import { buildStudyHref } from "@/lib/portal-context";
 import {
   retryDocumentParseApi,
@@ -141,6 +142,16 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
   const hasPendingDocs = uploading || retryingDocId !== null || parsingDocIds.length > 0;
   const parsedDocCount = caseDetail.documents.filter((d) => d.parse_status === "parsed").length;
   const runDisabled = runningAi || hasPendingDocs || parsedDocCount === 0;
+  const resolvedProtocolVersion =
+    activeRun?.protocol_version || caseDetail.protocol_version || "—";
+  const resolvedReviewDate =
+    caseDetail.review_date ||
+    (activeRun?.status === "completed" && activeRun.completed_at
+      ? activeRun.completed_at.slice(0, 10)
+      : null) ||
+    caseDetail.screening_date ||
+    "—";
+  const reportDownloadable = Boolean(activeRun && activeRun.status === "completed");
   const runDisabledReason = runningAi
     ? "正在执行入排审核…"
     : hasPendingDocs
@@ -297,8 +308,10 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
         caseDetail.version,
         target === "amended" ? "授权修订重开以便补充复核" : "",
       );
-      await refreshCaseDetail();
-      setBannerMsg(`案例状态已更新为「${WORKFLOW_ZH[target] ?? target}」`);
+      const updated = await refreshCaseDetail();
+      setBannerMsg(
+        `已完成「${WORKFLOW_ZH[target] ?? target}」，当前审核状态：${updated.review_status_zh}`,
+      );
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "状态流转失败");
     }
@@ -347,18 +360,23 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
             <Button variant="secondary" size="sm" disabled={uploading} onClick={handleTriggerUpload}>
               {uploading ? "上传中…" : <><span className="hidden sm:inline">补充上传材料</span><span className="sm:hidden">补传</span></>}
             </Button>
-            {activeRun && (
-              <Link
-                href={buildStudyHref("/reports", caseDetail.study_id, {
-                  case: caseDetail.screening_id,
-                })}
-              >
-                <Button variant="secondary" size="sm">
-                  <span className="hidden md:inline">预览 / 导出报告</span>
-                  <span className="md:hidden">报告</span>
-                </Button>
-              </Link>
-            )}
+            <ReportDownloadMenu
+              caseId={caseDetail.id}
+              studyId={caseDetail.study_id}
+              screeningId={caseDetail.screening_id}
+              runId={reportDownloadable ? (activeRun?.id ?? null) : null}
+              runNumber={reportDownloadable ? (activeRun?.run_number ?? null) : null}
+              disabled={!reportDownloadable}
+              disabledReason="请先完成至少一轮入排审核后下载审核报告"
+              onSuccess={(msg) => {
+                setErrorMsg(null);
+                setBannerMsg(msg);
+              }}
+              onError={(msg) => {
+                setBannerMsg(null);
+                setErrorMsg(msg);
+              }}
+            />
             {caseDetail.workflow_status === "finalized" ? (
               <Button variant="secondary" size="sm" onClick={() => void handleTransition("amended")}>
                 修订重开
@@ -428,6 +446,18 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
               {caseDetail.screening_id}
             </strong>
           </span>
+          <span>
+            <span className="text-[var(--ink-muted)]">方案版本号：</span>
+            <strong className="font-mono-num font-semibold text-[var(--ink-primary)]">
+              {resolvedProtocolVersion}
+            </strong>
+          </span>
+          <span>
+            <span className="text-[var(--ink-muted)]">审核日期：</span>
+            <strong className="font-mono-num font-semibold text-[var(--ink-primary)]">
+              {resolvedReviewDate}
+            </strong>
+          </span>
           {runs.length > 0 && (
             <label className="inline-flex items-center gap-1">
               <span className="text-[var(--ink-muted)]">审核轮次：</span>
@@ -449,7 +479,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-toolbar)] px-3 py-2 md:px-5 md:py-2.5">
           <div className="flex flex-wrap items-center gap-2 md:gap-3">
             <Link
-              href="/cases"
+              href={buildStudyHref("/cases", caseDetail.study_id)}
               aria-label="返回受试者列表"
               className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] text-[15px] text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--brand)]"
             >
@@ -465,9 +495,7 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
             <span className="font-mono-num hidden text-[16px] font-bold text-[var(--ink-primary)] sm:inline">
               {caseDetail.screening_id}
             </span>
-            <span className="rounded-[var(--radius-sm)] bg-[var(--border)]/70 px-2 py-0.5 text-[11.5px] font-medium text-[var(--ink-secondary)] md:text-[12px]">
-              {WORKFLOW_ZH[caseDetail.workflow_status] ?? caseDetail.workflow_status}
-            </span>
+            <ReviewStatusBadge status={caseDetail.review_status} />
             <select
               value={selectedNode.kind === "criteria" ? selectedNode.section : "all"}
               onChange={(e) =>
@@ -622,8 +650,8 @@ export function LiveCaseWorkbench({ initialCase }: { initialCase: ApiCaseDetail 
 
             <div className="hidden items-center justify-between border-t border-[var(--border)] bg-[var(--bg-toolbar)] px-6 py-2 text-[11.5px] text-[var(--ink-muted)] sm:flex">
               <span className="font-mono-num">
-                更新时间：{caseDetail.updated_at.slice(0, 19).replace("T", " ")} | 标准版本：
-                {activeRun?.criteria_version_label ?? "V2.1"}
+                更新时间：{caseDetail.updated_at.slice(0, 19).replace("T", " ")} | 方案版本号：
+                {resolvedProtocolVersion}
               </span>
               <span>本系统仅作临床资料核查辅助，最终入组资格须由 PI 确认</span>
             </div>

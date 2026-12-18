@@ -100,12 +100,13 @@ async def test_m4_report_preview_pdf_md_json_export_zero_phi_and_rbac() -> None:
             )
             assert m_resp.status_code == 201, m_resp.text
 
-        # Import & publish criteria version with inclusion + exclusion items
+        # Import & publish criteria version with inclusion + exclusion items + protocol_version
         imp = await client.post(
             f"/api/v1/studies/{study_id}/criteria-versions/import-json",
             headers={"Authorization": f"Bearer {tokens['admin']}"},
             json={
                 "version_label": "V1.0",
+                "protocol_version": "Protocol-M4-V1.0",
                 "auto_publish": True,
                 "payload": {
                     "入选标准评估": [
@@ -119,19 +120,26 @@ async def test_m4_report_preview_pdf_md_json_export_zero_phi_and_rbac() -> None:
             },
         )
         assert imp.status_code == 201, imp.text
+        assert imp.json()["protocol_version"] == "Protocol-M4-V1.0"
 
         # Create case in Site 01 & upload synthetic clinical text containing fake PII name "周虚拟"
-        case_id = (
-            await client.post(
-                f"/api/v1/studies/{study_id}/sites/{site1_id}/cases",
-                headers={"Authorization": f"Bearer {tokens['cra']}"},
-                json={
-                    "screening_id": "S01-4001",
-                    "screening_date": "2026-07-15",
-                    "icf_date": "2026-07-13",
-                },
-            )
-        ).json()["id"]
+        created_case_resp = await client.post(
+            f"/api/v1/studies/{study_id}/sites/{site1_id}/cases",
+            headers={"Authorization": f"Bearer {tokens['cra']}"},
+            json={
+                "screening_id": "S01-4001",
+                "screening_date": "2026-07-15",
+                "icf_date": "2026-07-13",
+            },
+        )
+        assert created_case_resp.status_code == 201, created_case_resp.text
+        created_case = created_case_resp.json()
+        case_id = created_case["id"]
+        # Before any run: review_status = 待审核, review_date = None, protocol_version inherited
+        assert created_case["review_status"] == "pending"
+        assert created_case["review_status_zh"] == "待审核"
+        assert created_case["review_date"] is None
+        assert created_case["protocol_version"] == "Protocol-M4-V1.0"
 
         clinical_text = (
             "受试者姓名：周虚拟 性别：男 出生日期：2023-05-10\n"
@@ -153,7 +161,22 @@ async def test_m4_report_preview_pdf_md_json_export_zero_phi_and_rbac() -> None:
             json={},
         )
         assert run_resp.status_code == 201, run_resp.text
-        run_id = run_resp.json()["id"]
+        run_json = run_resp.json()
+        run_id = run_json["id"]
+        assert run_json["protocol_version"] == "Protocol-M4-V1.0"
+        assert "patient_profile" in run_json["report_synthesis"]
+        assert "final_conclusion" in run_json["report_synthesis"]
+
+        # After run completes (not finalized): review_status = 审核中, review_date populated
+        after_run_case = (
+            await client.get(
+                f"/api/v1/cases/{case_id}",
+                headers={"Authorization": f"Bearer {tokens['cra']}"},
+            )
+        ).json()
+        assert after_run_case["review_status"] == "in_review"
+        assert after_run_case["review_status_zh"] == "审核中"
+        assert after_run_case["review_date"] is not None
 
         ov = await client.patch(
             f"/api/v1/cases/{case_id}/runs/{run_id}/criteria/EXC-2",
@@ -196,6 +219,12 @@ async def test_m4_report_preview_pdf_md_json_export_zero_phi_and_rbac() -> None:
         )
         assert crc2_prev.status_code == 403
 
+        crc2_export = await client.get(
+            f"/api/v1/cases/{case_id}/report/export?format=pdf",
+            headers={"Authorization": f"Bearer {tokens['crc_other']}"},
+        )
+        assert crc2_export.status_code == 403
+
         # 3. Auditor CAN preview redacted report and export PDF/Markdown/JSON (zero PHI!)
         prev = await client.get(
             f"/api/v1/cases/{case_id}/report",
@@ -224,10 +253,36 @@ async def test_m4_report_preview_pdf_md_json_export_zero_phi_and_rbac() -> None:
         )
         assert md_resp.status_code == 200
         md_text = md_resp.text
+        assert "# 筛选期入选评估" in md_text
+        assert "## 一、 患者基本医学画像" in md_text
+        assert "## 二、 纳入标准审核（Inclusion Criteria）" in md_text
+        assert "## 三、 排除标准审核（Exclusion Criteria）" in md_text
+        assert "## 四、 综合医学分析与最终结论" in md_text
         assert "S01-4001" in md_text
+        assert "Protocol-M4-V1.0" in md_text
         assert "经研究者问诊确认无蚕豆病及家族溶血史" in md_text
         assert "GCP 合规" in md_text
         assert "周虚拟" not in md_text
+
+        # Finalize case -> review_status becomes 已审核
+        fin_resp = await client.post(
+            f"/api/v1/cases/{case_id}/workflow",
+            headers={"Authorization": f"Bearer {tokens['cra']}"},
+            json={
+                "target_status": "finalized",
+                "expected_version": after_run_case["version"],
+                "comment": "确认定稿",
+            },
+        )
+        assert fin_resp.status_code == 200, fin_resp.text
+        finalized_case = (
+            await client.get(
+                f"/api/v1/cases/{case_id}",
+                headers={"Authorization": f"Bearer {tokens['cra']}"},
+            )
+        ).json()
+        assert finalized_case["review_status"] == "reviewed"
+        assert finalized_case["review_status_zh"] == "已审核"
 
         json_resp = await client.get(
             f"/api/v1/cases/{case_id}/report/export?format=json",

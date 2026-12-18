@@ -44,6 +44,7 @@ class AssessmentRunSummaryOut(BaseModel):
     run_number: int
     criteria_version_id: uuid.UUID
     criteria_version_label: str
+    protocol_version: str | None = None
     frozen_document_ids: list[str]
     status: str
     llm_provider: str
@@ -57,6 +58,7 @@ class AssessmentRunSummaryOut(BaseModel):
 
 class AssessmentRunDetailOut(AssessmentRunSummaryOut):
     clinical_facts: dict[str, Any]
+    report_synthesis: dict[str, Any] = Field(default_factory=dict)
     criteria_assessments: list[CriterionAssessmentOut]
 
 

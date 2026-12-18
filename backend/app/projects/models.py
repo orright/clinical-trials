@@ -148,6 +148,7 @@ class CriteriaVersion(Base):
         UUID(as_uuid=True), ForeignKey("studies.id", ondelete="CASCADE"), nullable=False, index=True
     )
     version_label: Mapped[str] = mapped_column(String(64), nullable=False)
+    protocol_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(
         String(32), default=CriteriaVersionStatus.DRAFT.value, nullable=False
     )
